@@ -1,0 +1,9 @@
+.pio/
+.vscode/
+.env
+__pycache__/
+*.py[cod]
+simulation-test.exe
+simulation-test.obj
+# Unreferenced local pinout image; source/license not verified.
+determining-pins-on-esp32-v0-172u7vqwgxx51.webp

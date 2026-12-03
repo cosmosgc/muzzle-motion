@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Protogen Controller</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#0e141d;color:#e9f5ff}
+body{max-width:720px;margin:auto;padding:18px}
+h1{color:#67e8f9;margin-bottom:4px}
+h2{margin:4px 0 16px}
+section{background:#1a2330;border:1px solid #2b3d50;border-radius:14px;padding:18px;margin:16px 0}
+button,input,select{font:inherit}
+button{background:#304256;color:white;border:0;border-radius:8px;padding:12px;cursor:pointer}
+button:hover,button:focus-visible{outline:2px solid #67e8f9}
+button.active{background:#087e91}
+button:disabled{opacity:.5;cursor:wait}
+.buttons{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+label{display:flex;align-items:center;justify-content:space-between;margin:15px 0;gap:10px}
+input[type=range]{width:50%}
+canvas{width:min(100%,320px);height:auto;display:block;margin:auto;image-rendering:pixelated;background:#000}
+#canvas{touch-action:none}
+#preview{cursor:crosshair;touch-action:manipulation}
+#preview.mask-mode{outline:3px solid #fbbf24}
+small,.hint{color:#aebdcb}
+#status{min-height:1.5em;overflow-wrap:anywhere}
+.pill{display:inline-block;background:#087e91;padding:4px 10px;border-radius:1em;margin:4px 0}
+.repair{border:1px solid #516275;border-radius:10px;padding:12px;margin:12px 0;background:#111a25}
+.repair.active{border-color:#fbbf24;background:#30291a}
+.repair button{width:100%;font-weight:700}
+.repair.active button{background:#a16207}
+#maskInstructions{margin:10px 0;line-height:1.5}
+#maskStatus{font-weight:700;color:#fbbf24}
+.gaze{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.gaze button{min-height:44px}
+input[type=text]{min-width:0;width:65%;padding:8px}
+.palette{display:flex;flex-wrap:wrap;gap:8px}
+#previewStatus{display:block;text-align:center;margin:8px}
+</style>
+<h1>PROTOGEN / 01</h1>
+<small>Offline face controller · <span id="hardware">Connecting…</span></small>
+<section>
+  <h2>Live face</h2>
+  <canvas id="preview" width="256" height="256" aria-label="Live ESP32 pixel output; tap to mask pixels in selection mode"></canvas>
+  <small id="previewStatus" role="status">Waiting for rendered pixels…</small>
+  <p>On display: <span id="activeFace" class="pill">—</span> <small>Device frames at up to 5 FPS; LED brightness is not simulated.</small></p>
+  <div id="repairPanel" class="repair">
+    <button id="maskMode" aria-pressed="false">Start bad-pixel selection</button>
+    <p id="maskInstructions">To mask a faulty LED: 1) Start selection. 2) Tap that LED’s position in the face above. 3) Stop selection when finished. A yellow X marks a masked pixel.</p>
+    <p class="hint" id="maskStatus">Bad-pixel mask: loading…</p>
+  </div>
+  <div class="buttons" id="faces"></div>
+  <label>Eye / primary color <input id="color" type="color" value="#22d3ee"></label>
+  <label>Mouth / accent color <input id="accent" type="color" value="#f472b6"></label>
+  <label>Two-color shading <input type="checkbox" id="multicolor"></label>
+  <label>Mirror horizontally <input type="checkbox" id="mirrorX"></label>
+  <div class="palette" aria-label="Color palettes">
+    <button data-primary="22d3ee" data-accent="f472b6">Candy</button>
+    <button data-primary="fbbf24" data-accent="ef4444">Ember</button>
+    <button data-primary="a3e635" data-accent="14b8a6">Forest</button>
+    <button data-primary="a78bfa" data-accent="60a5fa">Twilight</button>
+  </div>
+  <label>Brightness <output id="brightLabel">20%</output><input id="brightness" type="range" min="0" max="100" value="20"></label>
+  <label>Motion speed <output id="speedLabel">1.00×</output><input id="speed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label>Mood transition <output id="transitionLabel">650 ms</output><input id="transitionMs" type="range" min="0" max="2000" step="50" value="650"></label>
+  <label>Smooth pixel edges (anti-aliasing) <input type="checkbox" id="antialias"></label>
+  <label>Automatic blink <input type="checkbox" id="blink"></label>
+  <label>Autonomous eye movement <input type="checkbox" id="autoLook"></label>
+  <p class="hint">Eyes choose fresh points of interest and settle naturally. Mood changes reshape the eyes and mouth. Anti-aliasing uses dimmer edge pixels to soften movement on the 16×16 panel.</p>
+  <div class="gaze" aria-label="Manual gaze direction">
+    <button data-x="-1" data-y="-1" aria-label="Look up left">↖</button>
+    <button data-x="0" data-y="-1" aria-label="Look up">↑</button>
+    <button data-x="1" data-y="-1" aria-label="Look up right">↗</button>
+    <button data-x="-1" data-y="0" aria-label="Look left">←</button>
+    <button data-x="0" data-y="0">Center</button>
+    <button data-x="1" data-y="0" aria-label="Look right">→</button>
+    <button data-x="-1" data-y="1" aria-label="Look down left">↙</button>
+    <button data-x="0" data-y="1" aria-label="Look down">↓</button>
+    <button data-x="1" data-y="1" aria-label="Look down right">↘</button>
+  </div>
+  <p class="hint">Direction buttons switch to manual gaze. Turn autonomous eye movement back on to resume exploration.</p>
+  <button id="blinkNow">Blink now</button>
+  <label>Sensor reactions <input type="checkbox" id="reactions"></label>
+  <label>Blackout <input type="checkbox" id="blackout"></label>
+  <button id="save">Save startup settings</button>
+</section>
+<section>
+  <h2>Scrolling text</h2>
+  <label>Message <input id="message" type="text" maxlength="96" value="HELLO!" autocomplete="off"></label>
+  <label>Scroll speed <output id="textSpeedLabel">12 px/s</output><input id="textSpeed" type="range" min="2" max="40" value="12"></label>
+  <label>Repeat text <input id="textRepeat" type="checkbox"></label>
+  <div class="buttons"><button id="textStart">Show text</button><button id="textStop">Return to face</button></div>
+  <p class="hint">Scrolls once, then returns to your mood unless Repeat is enabled. Uses the selected colors. Up to 96 ASCII characters; lowercase appears uppercase, unsupported symbols appear as ?.</p>
+  <p id="textStatus" role="status">Text is stopped.</p>
+</section>
+<section>
+  <h2>Tools</h2>
+  <p class="hint" id="sensorInfo">Sensor: loading…</p>
+  <div class="buttons">
+    <button id="boop">Test boop reaction</button>
+    <button data-test="corners">Corners</button>
+    <button data-test="chase">Pixel chase</button>
+    <button data-test="rgb">RGB test</button>
+    <button data-test="none">Stop test</button>
+  </div>
+  <p class="hint">Tests stop automatically after 10 seconds. Avoid RGB test on an undersized power supply.</p>
+  <p id="deviceInfo" class="hint">Loading device status…</p>
+</section>
+<section>
+  <h2>Pixel editor</h2>
+  <canvas id="canvas" width="256" height="256" aria-label="16 by 16 pixel drawing canvas"></canvas>
+  <label>Brush <input id="brush" type="color" value="#22d3ee"></label>
+  <div class="buttons">
+    <button id="erase">Eraser</button><button id="clear">Clear</button>
+    <button id="send">Send custom face</button>
+  </div>
+  <label>Import image <input id="import" type="file" accept="image/*"></label>
+  <button id="export">Export JSON</button>
+</section>
+<p id="status" role="status">Connecting…</p>
+<script>
+const $=id=>document.getElementById(id);
+let state={},pixels=Array(256).fill('000000'),erase=false,dimensions={width:16,height:16},disabled=new Set(),maskMode=false,lastPixel='',maskBusy=false;
+let deviceFrame=new Uint8Array(256*3),ready=false,initializing=false;
+const ctx=$('canvas').getContext('2d'),preview=$('preview').getContext('2d');
+async function api(path,body){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
+  try{
+    const r=await fetch('/api/'+path,{signal:controller.signal,cache:'no-store',...(body===undefined?{}:{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    })});
+    if(!r.ok)throw Error(await r.text());
+    return await (path==='save'?r.text():path==='frame'?r.arrayBuffer():r.json());
+  }finally{clearTimeout(timer)}
+}
+function status(s){$('status').textContent=s}
+function apply(s){
+  state=s;
+  for(const k of ['brightness','speed','transitionMs'])if(document.activeElement!==$(k))$(k).value=s[k];
+  for(const k of ['color','accent'])if(document.activeElement!==$(k))$(k).value='#'+s[k];
+  for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).checked=s[k];
+  $('brightLabel').value=s.brightness+'%';
+  $('speedLabel').value=(s.speed/100).toFixed(2)+'×';
+  $('transitionLabel').value=s.transitionMs===0?'Instant':s.transitionMs+' ms';
+  $('textStatus').textContent=s.textActive?'Text is running'+(s.activeFace!=='text'?' (currently hidden).':'.'):'Text is stopped.';
+  document.querySelectorAll('[data-x]').forEach(b=>b.classList.toggle('active',!s.autoLook&&Number(b.dataset.x)===s.lookX&&Number(b.dataset.y)===s.lookY));
+  $('activeFace').textContent=s.activeFace;
+  document.querySelectorAll('[data-face]').forEach(b=>b.classList.toggle('active',b.dataset.face===s.face));
+  updateMaskStatus();
+}
+function updateMaskStatus(){
+  $('maskStatus').textContent=`${disabled.size} ${disabled.size===1?'pixel':'pixels'} masked${lastPixel?' · '+lastPixel:''}`;
+}
+let queue=Promise.resolve();
+function action(fn){queue=queue.catch(()=>{}).then(fn).catch(e=>status(e.message));return queue}
+function update(p){action(async()=>{apply(await api('state',p));status('Connected')})}
+async function refresh(){
+  return action(async()=>{
+    const [s,info]=await Promise.all([api('state'),api('status')]);
+    apply(s);
+    $('deviceInfo').textContent=`IP ${info.ip} · ${Number(info.fps).toFixed(1)} FPS · Render ${Number(info.renderMs).toFixed(1)} ms · Uptime ${Math.floor(info.uptimeMs/1000)}s · Free heap ${Math.round(info.freeHeap/1024)} KiB · Clients ${info.clients} · Sensor ${info.sensorActive?'triggered':'idle'}`;
+    status('Connected');
+  });
+}
+function drawPixels(){
+  const {width:w,height:h}=dimensions;
+  ctx.clearRect(0,0,256,256);
+  pixels.forEach((c,i)=>{ctx.fillStyle='#'+c;ctx.fillRect(i%w*256/w,Math.floor(i/w)*256/h,256/w,256/h)});
+  ctx.strokeStyle='#293341';
+  for(let i=0;i<=w;i++){ctx.beginPath();ctx.moveTo(i*256/w,0);ctx.lineTo(i*256/w,256);ctx.stroke()}
+  for(let i=0;i<=h;i++){ctx.beginPath();ctx.moveTo(0,i*256/h);ctx.lineTo(256,i*256/h);ctx.stroke()}
+}
+function paint(e){
+  const r=$('canvas').getBoundingClientRect(),{width:w,height:h}=dimensions;
+  const x=Math.floor((e.clientX-r.left)*w/r.width),y=Math.floor((e.clientY-r.top)*h/r.height);
+  if(x>=0&&x<w&&y>=0&&y<h){pixels[y*w+x]=erase?'000000':$('brush').value.slice(1);drawPixels()}
+}
+function drawPreview(){
+  const {width:w,height:h}=dimensions,cw=256/w,ch=256/h;
+  for(let i=0;i<w*h;i++){
+    preview.fillStyle=`rgb(${deviceFrame[i*3]},${deviceFrame[i*3+1]},${deviceFrame[i*3+2]})`;
+    preview.fillRect(i%w*cw,Math.floor(i/w)*ch,cw,ch);
+  }
+  if(maskMode){
+    preview.strokeStyle='#516275';preview.lineWidth=1;
+    for(let x=0;x<=w;x++){preview.beginPath();preview.moveTo(x*cw,0);preview.lineTo(x*cw,256);preview.stroke()}
+    for(let y=0;y<=h;y++){preview.beginPath();preview.moveTo(0,y*ch);preview.lineTo(256,y*ch);preview.stroke()}
+    disabled.forEach(i=>{
+      const x=i%w*cw,y=Math.floor(i/w)*ch;
+      preview.fillStyle='#fbbf24';preview.fillRect(x,y,cw,ch);
+      preview.strokeStyle='#111827';preview.lineWidth=2;
+      preview.beginPath();preview.moveTo(x+cw*.25,y+ch*.25);preview.lineTo(x+cw*.75,y+ch*.75);
+      preview.moveTo(x+cw*.75,y+ch*.25);preview.lineTo(x+cw*.25,y+ch*.75);preview.stroke();
+    });
+  }
+}
+async function previewLoop(){
+  if(ready&&!document.hidden){
+    try{
+      const frame=new Uint8Array(await api('frame'));
+      if(frame.length!==dimensions.width*dimensions.height*3)throw Error('Frame size mismatch');
+      deviceFrame=frame;drawPreview();
+      $('previewStatus').textContent='Live device pixels'+(maskMode?' · yellow X = masked':'');
+    }catch(e){$('previewStatus').textContent='Preview disconnected: '+e.message}
+  }
+  setTimeout(previewLoop,200);
+}
+async function init(){
+  if(initializing)return;
+  initializing=true;
+  try{
+    $('faces').replaceChildren();
+    const cap=await api('capabilities');
+    dimensions={width:cap.width,height:cap.height};
+    $('hardware').textContent=`${cap.driver.toUpperCase()} ${cap.width} × ${cap.height}`;
+    $('sensorInfo').textContent=cap.sensorPin<0?'Sensor not configured · test the reaction from this page':
+      `Digital active-low sensor on GPIO${cap.sensorPin} · test the reaction from this page`;
+    for(const name of cap.expressions){
+      const b=document.createElement('button');b.textContent=name;b.dataset.face=name;
+      b.onclick=()=>update({face:name,blackout:false});$('faces').append(b);
+    }
+    const [customFrame,masked]=await Promise.all([api('custom'),api('disabled')]);
+    pixels=customFrame;disabled=new Set(masked);updateMaskStatus();drawPixels();
+    deviceFrame=new Uint8Array(dimensions.width*dimensions.height*3);
+    apply(await api('state'));ready=true;
+    $('message').value=state.message;
+    $('textSpeed').value=state.textSpeed;
+    $('textSpeedLabel').value=state.textSpeed+' px/s';
+    $('textRepeat').checked=state.textRepeat;
+    await refresh();
+  }catch(e){status('Connection failed: '+e.message)}
+  finally{initializing=false}
+}
+for(const k of ['brightness','speed','transitionMs']){
+  $(k).oninput=()=>$(k==='brightness'?'brightLabel':k==='speed'?'speedLabel':'transitionLabel').value=
+    k==='brightness'?$(k).value+'%':k==='speed'?(Number($(k).value)/100).toFixed(2)+'×':$(k).value+' ms';
+  $(k).onchange=()=>update({[k]:Number($(k).value)});
+}
+for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).onchange=()=>update({[k]:$(k).checked});
+for(const k of ['color','accent'])$(k).onchange=()=>update({[k]:$(k).value.slice(1)});
+document.querySelectorAll('[data-primary]').forEach(b=>b.onclick=()=>update({
+  color:b.dataset.primary,accent:b.dataset.accent,multicolor:true
+}));
+document.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>update({
+  autoLook:false,lookX:Number(b.dataset.x),lookY:Number(b.dataset.y)
+}));
+$('blinkNow').onclick=()=>action(async()=>apply(await api('blink',{})));
+$('textSpeed').oninput=()=>$('textSpeedLabel').value=$('textSpeed').value+' px/s';
+$('textStart').onclick=()=>{
+  const message=$('message').value;
+  if(!/^[\x20-\x7e]{1,96}$/.test(message)){
+    $('textStatus').textContent='Enter 1–96 ASCII characters (letters, numbers, punctuation).';return;
+  }
+  const payload={message,speed:Number($('textSpeed').value),repeat:$('textRepeat').checked,active:true};
+  action(async()=>{
+    try{apply(await api('text',payload))}
+    catch(e){$('textStatus').textContent='Could not start text: '+e.message;throw e}
+  });
+};
+$('textStop').onclick=()=>action(async()=>apply(await api('text',{active:false})));
+$('save').onclick=()=>action(async()=>status(await api('save',{})));
+$('boop').onclick=()=>action(async()=>{apply(await api('boop',{}));status('Boop test sent')});
+$('maskMode').onclick=()=>{
+  maskMode=!maskMode;
+  $('maskMode').classList.toggle('active',maskMode);
+  $('maskMode').setAttribute('aria-pressed',String(maskMode));
+  $('maskMode').textContent=maskMode?'Stop pixel selection':'Start bad-pixel selection';
+  $('repairPanel').classList.toggle('active',maskMode);
+  $('maskInstructions').textContent=maskMode
+    ?'Selection is ON. Tap the bad LED’s position in the face preview above. Tap a yellow X to unmask it. Select Stop when finished.'
+    :'To mask a faulty LED: 1) Start selection. 2) Tap that LED’s position in the face above. 3) Stop selection when finished. A yellow X marks a masked pixel.';
+  $('preview').classList.toggle('mask-mode',maskMode);
+  drawPreview();
+};
+$('preview').addEventListener('pointerdown',e=>{
+  if(!maskMode||maskBusy||!ready)return;
+  e.preventDefault();
+  const r=$('preview').getBoundingClientRect(),w=dimensions.width,h=dimensions.height;
+  const x=Math.floor((e.clientX-r.left)*w/r.width),y=Math.floor((e.clientY-r.top)*h/r.height);
+  if(x<0||x>=w||y<0||y>=h)return;
+  const index=y*w+x;
+  const before=new Set(disabled);
+  if(disabled.has(index))disabled.delete(index);else disabled.add(index);
+  lastPixel=`row ${y+1}, column ${x+1}`;
+  maskBusy=true;updateMaskStatus();drawPreview();
+  $('maskStatus').textContent+=' · Saving…';
+  const selected=[...disabled];
+  action(async()=>{
+    try{
+      disabled=new Set(await api('disabled',selected));
+      lastPixel+=' · Saved';updateMaskStatus();
+    }catch(e){
+      disabled=before;lastPixel='Save failed — tap to retry';updateMaskStatus();throw e;
+    }finally{maskBusy=false;drawPreview()}
+  });
+});
+document.querySelectorAll('[data-test]').forEach(b=>b.onclick=()=>action(async()=>{
+  apply(await api('diagnostics',{mode:b.dataset.test}));status('Diagnostic: '+b.dataset.test)
+}));
+$('canvas').onpointerdown=e=>{$('canvas').setPointerCapture(e.pointerId);paint(e)};
+$('canvas').onpointermove=e=>{if(e.buttons)paint(e)};
+$('erase').onclick=()=>{$('erase').classList.toggle('active',erase=!erase)};
+$('clear').onclick=()=>{pixels.fill('000000');drawPixels()};
+$('send').onclick=()=>{
+  const copy=[...pixels];
+  action(async()=>{apply(await api('custom',copy));status('Custom face saved')})
+};
+$('import').onchange=async()=>{
+  try{
+    const image=await createImageBitmap($('import').files[0]);
+    const {width:w,height:h}=dimensions,c=document.createElement('canvas');
+    c.width=w;c.height=h;const g=c.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,w,h);
+    const scale=Math.min(w/image.width,h/image.height),iw=image.width*scale,ih=image.height*scale;
+    g.drawImage(image,(w-iw)/2,(h-ih)/2,iw,ih);
+    const data=g.getImageData(0,0,w,h).data;
+    pixels=Array.from({length:w*h},(_,i)=>Array.from(data.slice(i*4,i*4+3),v=>v.toString(16).padStart(2,'0')).join(''));
+    image.close();drawPixels();
+  }catch(e){status(e.message)}
+};
+$('export').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(pixels)],{type:'application/json'}));
+  a.download='face.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+drawPixels();drawPreview();init();previewLoop();
+setInterval(()=>{if(!document.hidden){if(ready)refresh();else init()}},3000);
+</script>
+</html>

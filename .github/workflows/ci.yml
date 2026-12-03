@@ -1,0 +1,32 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  esp32:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install PlatformIO
+        run: python -m pip install platformio
+      - name: Build ESP32 firmware
+        run: pio run -e esp32dev
+      - name: Build LittleFS image
+        run: pio run -e esp32dev -t buildfs
+      - name: Test dashboard
+        run: node test/dashboard.cjs
+      - name: Test face simulation and text font
+        run: |
+          c++ -std=c++11 -Wall -Wextra -pedantic test/simulation.cpp -o simulation-test
+          ./simulation-test
