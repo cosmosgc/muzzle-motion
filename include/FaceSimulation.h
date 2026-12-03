@@ -3,7 +3,7 @@
 #include <math.h>
 #include "FaceSimulation/MoodPresets.h"
 
-// Procedural geometry in a 16x16 design space. No frame sequences or render-time allocation.
+// Procedural visor geometry in a 32x16 design space. No frame sequences or render-time allocation.
 // The clock and seed are supplied by the caller, which also makes simulation reproducible in tests.
 namespace facefx {
 struct Color {
@@ -45,38 +45,44 @@ class Simulation {
     float yy = y - head;
     float shut = closure();
     for (int eye = 0; eye < 2; ++eye) {
-      float cx = eye ? 11.8f : 4.2f;
-      float dx = x - cx - gazeX * 0.22f, dy = yy - 5.3f - gazeY * 0.15f;
+      float cx = eye ? 24.2f : 7.8f;
+      float dx = x - cx - gazeX * 0.5f, dy = yy - 5.3f - gazeY * 0.25f;
       float open = pose[Openness] * (1 - shut) * (eye ? 1 - pose[RightWink] : 1);
-      float ry = 0.28f + 2.35f * open;
-      float tiltedY = dy - pose[Tilt] * (eye ? -dx : dx) * 0.42f;
-      bool inside = dx*dx / 7.1f + tiltedY*tiltedY / (ry*ry) <= 1;
-      // A raised lower lid forms a smile; the pupil remains inside the eye silhouette.
-      float lowerLid = 0.8f + dx*dx * 0.16f;
+      float ry = 0.22f + 2.15f * open;
+      float outer = eye ? dx : -dx; // pointy outer visor corners, thick inner brow
+      float top = -ry + fmaxf(0, outer) * 0.18f - pose[Tilt] * (eye ? -dx : dx) * 0.23f;
+      float bottom = ry - fmaxf(0, outer) * 0.35f;
+      bool inside = fabsf(dx) < 4.7f && dy > top && dy < bottom &&
+                    fabsf(dx) / 4.7f + fmaxf(0, -dy) / (ry * 2.5f) < 1.32f;
+      // Smile lifts the inner lower eyelid without replacing the visor silhouette.
+      float lowerLid = 0.8f + dx * dx * 0.12f;
       if (open > 0.3f && pose[Smile] > 0)
-        inside = inside && dy < mix(3.3f, lowerLid, pose[Smile] * 0.7f);
+        inside = inside && dy < mix(3.4f, lowerLid, pose[Smile] * 0.65f);
       if (inside) {
         result = ink;
-        float px = dx - gazeX * 1.15f, py = dy - gazeY * 0.85f;
-        if (open > 0.22f && px*px / 0.72f + py*py / 1.45f < 1)
-          result = mix(Color(), trim, 0.055f);
-        if (open > 0.45f && (px+0.42f)*(px+0.42f)+(py+0.65f)*(py+0.65f) < 0.16f)
-          result = mix(ink, Color(255,255,255), 0.8f);
+        float px = dx - gazeX * 1.45f, py = dy - gazeY * 0.75f;
+        if (open > 0.22f && px*px / 0.85f + py*py / 1.5f < 1)
+          result = mix(Color(), trim, 0.04f);
+        if (open > 0.45f && (px+0.4f)*(px+0.4f)+(py+0.6f)*(py+0.6f) < 0.16f)
+          result = mix(ink, Color(255,255,255), 0.65f);
       }
     }
-    // Morph a parabola smile/frown into a surprised round mouth.
-    float mx = x - 8, my = yy - 11.7f;
-    float curve = pose[Smile] * (1 - mx*mx / 13);
+    // Central muzzle bridge and grinning jaw: thin pixel-like teeth on a curved lip.
+    // A tiny bridge chevron follows the center detail in the supplied visor reference.
+    if (fabsf(x - 16) < 0.65f && fabsf(yy - 2.2f) < 0.5f)
+      result = trim;
+    float mx = x - 16, my = yy - 13.4f;
+    float curve = pose[Smile] * (1 - mx*mx / 27);
     float smileDistance = fabsf(my - curve);
-    float ringDistance = fabsf(sqrtf(mx*mx / 3.3f + my*my / 3.3f) - 1) * 1.8f;
+    float ringDistance = fabsf(sqrtf(mx*mx / 5.0f + my*my / 2.8f) - 1) * 1.8f;
     float mouthDistance = mix(smileDistance, ringDistance, pose[MouthOpen]);
-    if (fabsf(mx) < mix(3.7f, 2.4f, pose[MouthOpen]) && mouthDistance < 0.48f)
+    if (fabsf(mx) < mix(5.4f, 2.8f, pose[MouthOpen]) && mouthDistance < 0.48f)
       result = trim;
     float cheek = pose[Cheeks];
-    if ((x < 3 || x > 13) && fabsf(yy - 9.2f) < 0.38f)
+    if ((x < 3.5f || x > 28.5f) && fabsf(yy - 10.3f) < 0.5f)
       result = mix(result, trim, cheek * 0.55f);
     // Continuous heart silhouette, blended into/out of the face for boops and heart mood.
-    float hx = (x - 8) / 4.3f, hy = -(yy - 7.8f) / 4.3f;
+    float hx = (x - 16) / 6.0f, hy = -(yy - 7.8f) / 5.0f;
     float a = hx*hx + hy*hy - 1;
     bool heart = a*a*a - hx*hx*hy*hy*hy <= 0;
     return mix(result, heart ? ink : Color(), pose[Hearts]);
@@ -105,13 +111,16 @@ public:
     blinkWait = fmaxf(-1, blinkWait - simDt);
     if (autoBlink && blinkWait <= 0) blinkNow();
   }
+  // layout: compressed full visor, crop left half, crop right half, or full 32x16 chain.
   Color pixel(int x, int y, int width, int height, Color primary, Color accent,
-              bool multicolor, bool antialias) const {
+              bool multicolor, bool antialias, int layout = 0) const {
     Color sum;
     int samples = antialias ? 3 : 1;
     for (int sy = 0; sy < samples; ++sy) for (int sx = 0; sx < samples; ++sx) {
-      Color c = sample((x + (sx + 0.5f) / samples) * 16 / width,
-                       (y + (sy + 0.5f) / samples) * 16 / height, primary, accent, multicolor);
+      float visorX = (x + (sx + 0.5f) / samples) * (layout == 1 || layout == 2 ? 16.0f : 32.0f) / width +
+                     (layout == 2 ? 16.0f : 0.0f);
+      Color c = sample(visorX,
+                        (y + (sy + 0.5f) / samples) * 16 / height, primary, accent, multicolor);
       sum.r += c.r; sum.g += c.g; sum.b += c.b;
     }
     float count = samples * samples;

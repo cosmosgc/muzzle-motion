@@ -7,6 +7,7 @@
 #include <esp_system.h>
 #include "Display.h"
 #include "FaceSimulation.h"
+#include "FaceSimulation/Effects.h"
 #include "TextScroller.h"
 
 // Set to a free, safely wired GPIO for an active-low digital proximity sensor.
@@ -20,23 +21,27 @@
 #define PROTOGEN_STRINGIFY_INNER(value) #value
 #define PROTOGEN_STRINGIFY(value) PROTOGEN_STRINGIFY_INNER(value)
 
-constexpr int W = 16, H = 16, COUNT = W * H;
+constexpr int H = 16, MAX_COUNT = 512;
 constexpr uint32_t FRAME_MS = 33, REACTION_MS = 1500, MANUAL_HOLD_MS = 4000;
 WS2812Display display;
 WebServer server(80);
 Preferences prefs;
-CRGB pixels[COUNT], custom[COUNT];
-CRGB sceneFrame[COUNT] = {}, transitionFrame[COUNT] = {};
+CRGB pixels[MAX_COUNT], custom[MAX_COUNT];
+CRGB sceneFrame[MAX_COUNT] = {}, transitionFrame[MAX_COUNT] = {};
 facefx::Simulation simulation;
 facefx::Color smoothPrimary(34,211,238), smoothAccent(244,114,182);
-uint8_t disabledPixels[COUNT / 8] = {};
+uint8_t disabledPixels[MAX_COUNT / 8] = {};
 String face = "happy", color = "22d3ee", diagnostic = "none";
 String accent = "f472b6", message = "HELLO!";
 int brightness = 20, speed = 100;
 int transitionMs = 650, textSpeed = 12;
 bool autoLook = true, multicolor = true, antialias = true, mirrorX = true;
+int panels = 1, layout = 0, aaMode = 1, aaThreshold = 0, shader = 0, audioMode = 0;
+int demoLevel = 0;
+float micBaseline = 2048, micLevel = 0, audioLevel = 0;
+uint32_t startupAt = 0;
 bool textActive = false, textRepeat = false;
-float lookX = 0, lookY = 0, textPosition = W;
+float lookX = 0, lookY = 0, textPosition = 16;
 uint32_t simulationAt = 0;
 int lastScene = 0;
 float sceneMix = 1;
@@ -48,6 +53,8 @@ uint32_t reactionStart = 0, manualStart = 0, lastBoop = 0, diagnosticStart = 0;
 bool reacting = false, manualHold = false, boopSeen = false, sensorLow = false, sensorLatched = false;
 uint32_t sensorChanged = 0;
 const char* names[] = {"happy", "neutral", "angry", "sad", "sleepy", "surprised", "wink", "heart", "custom"};
+int width() { return display.width(); }
+int count() { return width() * H; }
 
 bool validFace(const String& s) { for (auto n : names) if (s == n) return true; return false; }
 bool hexColor(const String& s) {
@@ -56,7 +63,7 @@ bool hexColor(const String& s) {
   return true;
 }
 CRGB rgb(const String& s) { return CRGB(strtoul(s.c_str(), nullptr, 16)); }
-void point(int x, int y, CRGB c) { if (x >= 0 && x < W && y >= 0 && y < H) pixels[y * W + x] = c; }
+void point(int x, int y, CRGB c) { if (x >= 0 && x < width() && y >= 0 && y < H) pixels[y * width() + x] = c; }
 facefx::Color floatColor(const String& value) {
   CRGB c = rgb(value);
   return facefx::Color(c.r, c.g, c.b);
@@ -89,6 +96,7 @@ void readSensor(uint32_t now) {
 }
 
 void render(uint32_t now) {
+  int w = width(), n = count();
   float dt = facefx::clamp((now - simulationAt) / 1000.0f, 0, 0.1f);
   simulationAt = now;
   bool booped = reacting && now - reactionStart < REACTION_MS;
@@ -103,7 +111,7 @@ void render(uint32_t now) {
   if (textActive && !blackout && diagnostic == "none" && !booped) {
     textPosition -= dt * textSpeed;
     if (textPosition < -(int)message.length() * 6) {
-      if (textRepeat) textPosition = W;
+      if (textRepeat) textPosition = w;
       else textActive = false;
     }
   }
@@ -115,36 +123,62 @@ void render(uint32_t now) {
   }
   sceneMix = transitionMs == 0 ? 1 : facefx::clamp(sceneMix + dt * 1000 / transitionMs);
   float fade = sceneMix * sceneMix * (3 - 2 * sceneMix);
-  for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
-    int i = y * W + x;
+  for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x) {
+    int i = y * w + x;
     facefx::Color c;
     if (scene == 1) c = facefx::Color(custom[i].r, custom[i].g, custom[i].b);
     else if (scene == 2) {
       float coverage = textfx::coverage(message.c_str(), message.length(), x, y - (H - 7) / 2,
-                                       textPosition, antialias);
-      c = multicolor ? facefx::mix(smoothPrimary, smoothAccent, float(x) / (W-1)) : smoothPrimary;
+                                        textPosition, aaMode != 0);
+      c = multicolor ? facefx::mix(smoothPrimary, smoothAccent, float(x) / (w-1)) : smoothPrimary;
       c = facefx::mix(facefx::Color(), c, coverage);
-    } else c = simulation.pixel(x, y, W, H, smoothPrimary, smoothAccent, multicolor, antialias);
+    } else c = simulation.pixel(x, y, w, H, smoothPrimary, smoothAccent, multicolor,
+                                aaMode != 0, panels == 2 ? 0 : layout);
+    if (scene != 1) {
+      c = facefx::antialias(c, aaMode, aaThreshold / 100.0f);
+      c = facefx::effect(c, x, y, now, shader);
+    }
     facefx::Color before(transitionFrame[i].r, transitionFrame[i].g, transitionFrame[i].b);
     c = facefx::mix(before, c, fade);
     sceneFrame[i] = CRGB((uint8_t)c.r, (uint8_t)c.g, (uint8_t)c.b);
   }
-  fill_solid(pixels, COUNT, CRGB::Black);
+  fill_solid(pixels, MAX_COUNT, CRGB::Black);
   if (blackout) return;
   if (diagnostic != "none") {
     if (diagnostic == "corners") {
-      point(0, 0, CRGB::Red); point(W-1, 0, CRGB::Green);
-      point(0, H-1, CRGB::Blue); point(W-1, H-1, CRGB::White);
+      point(0, 0, CRGB::Red); point(w-1, 0, CRGB::Green);
+      point(0, H-1, CRGB::Blue); point(w-1, H-1, CRGB::White);
     } else if (diagnostic == "chase") {
-      int i = (now / 150) % COUNT;
-      point(i % W, i / W, CRGB::Red);
+      int i = (now / 150) % n;
+      point(i % w, i / w, CRGB::Red);
     } else if (diagnostic == "rgb") {
-      fill_solid(pixels, COUNT, (now / 750) % 3 == 0 ? CRGB::Red :
+      fill_solid(pixels, n, (now / 750) % 3 == 0 ? CRGB::Red :
                  (now / 750) % 3 == 1 ? CRGB::Green : CRGB::Blue);
     }
     return;
   }
-  memcpy(pixels, sceneFrame, sizeof pixels);
+  memcpy(pixels, sceneFrame, n * sizeof(CRGB));
+  if (audioMode != 0) {
+    // A demo slider never reads hardware; GPIO34 ADC1 is read only in analog mode.
+    if (audioMode == 1) audioLevel = demoLevel / 100.0f;
+    else {
+      for (int i = 0; i < 32; ++i)
+        audioLevel = facefx::audioEnvelope(analogRead(34), micBaseline, micLevel);
+    }
+    for (int x = 0; x < w; ++x) {
+      int bar = (int)(audioLevel * (2 + 5 * (0.45f + 0.55f *
+                          fabsf(sinf(x * 0.42f + now * 0.003f)))));
+      for (int y = H - 1; y >= H - bar && y >= 9; --y)
+        point(x, y, y < 12 ? CRGB(255, 80, 140) : CRGB(30, 220, 240));
+    }
+  } else audioLevel = 0;
+  // Reveal from the center on boot or explicit replay. Diagnostics override this.
+  if (now - startupAt < 1300) {
+    float progress = facefx::clamp((now - startupAt) / 1300.0f);
+    for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x)
+      if (fabsf(x + 0.5f - w / 2.0f) > progress * w / 2.0f ||
+          fabsf(y - 7.5f) > progress * 8.0f) pixels[y * w + x] = CRGB::Black;
+  }
 }
 
 void state() {
@@ -154,6 +188,10 @@ void state() {
   d["reactions"] = reactions;
   d["accent"] = accent; d["multicolor"] = multicolor; d["antialias"] = antialias;
   d["mirrorX"] = mirrorX;
+  d["panels"] = panels; d["layout"] = layout;
+  d["aaMode"] = aaMode; d["aaThreshold"] = aaThreshold;
+  d["shader"] = shader; d["audioMode"] = audioMode;
+  d["demoLevel"] = demoLevel;
   d["autoLook"] = autoLook; d["lookX"] = lookX; d["lookY"] = lookY;
   d["transitionMs"] = transitionMs;
   d["textActive"] = textActive; d["message"] = message;
@@ -177,7 +215,8 @@ void update() {
   JsonObject object = d.as<JsonObject>();
   for (const char* key : {"face", "color", "accent"})
     if (!object[key].isUnbound() && !object[key].is<const char*>()) { error("Expected string"); return; }
-  for (const char* key : {"brightness", "speed", "transitionMs"})
+  for (const char* key : {"brightness", "speed", "transitionMs", "panels", "layout",
+                          "aaMode", "aaThreshold", "shader", "audioMode", "demoLevel"})
     if (!object[key].isUnbound() && !object[key].is<int>()) { error("Expected integer"); return; }
   for (const char* key : {"blink", "blackout", "reactions", "autoLook", "multicolor", "antialias", "mirrorX"})
     if (!object[key].isUnbound() && !object[key].is<bool>()) { error("Expected boolean"); return; }
@@ -186,9 +225,17 @@ void update() {
   String f = d["face"] | face, c = d["color"] | color, a = d["accent"] | accent;
   int b = d["brightness"] | brightness, s = d["speed"] | speed;
   int t = d["transitionMs"] | transitionMs;
+  int nextPanels = d["panels"] | panels, nextLayout = d["layout"] | layout;
+  int nextAA = d["aaMode"] | aaMode, nextThreshold = d["aaThreshold"] | aaThreshold;
+  int nextShader = d["shader"] | shader, nextAudio = d["audioMode"] | audioMode;
+  int nextDemo = d["demoLevel"] | demoLevel;
   float lx = d["lookX"] | lookX, ly = d["lookY"] | lookY;
   if (!validFace(f) || !hexColor(c) || !hexColor(a) || b < 0 || b > 100 || s < 25 || s > 300 ||
-      t < 0 || t > 2000 || !isfinite(lx) || !isfinite(ly) || lx < -1 || lx > 1 || ly < -1 || ly > 1) {
+      t < 0 || t > 2000 || nextPanels < 1 || nextPanels > 2 ||
+      nextLayout < 0 || nextLayout > 2 || nextAA < 0 || nextAA > 2 ||
+      nextThreshold < 0 || nextThreshold > 90 || nextShader < 0 || nextShader > 3 ||
+      nextAudio < 0 || nextAudio > 2 || nextDemo < 0 || nextDemo > 100 ||
+      !isfinite(lx) || !isfinite(ly) || lx < -1 || lx > 1 || ly < -1 || ly > 1) {
     error("Invalid settings"); return;
   }
   if (!object["face"].isUnbound()) {
@@ -196,9 +243,20 @@ void update() {
     textActive = false; diagnostic = "none";
   }
   face = f; color = c; brightness = b; speed = s;
+  if (nextPanels != panels) {
+    panels = nextPanels; display.setPanels(panels);
+    memset(sceneFrame, 0, sizeof sceneFrame);
+    memset(transitionFrame, 0, sizeof transitionFrame);
+    textPosition = width();
+  }
+  layout = nextLayout; aaMode = nextAA; aaThreshold = nextThreshold;
+  shader = nextShader; audioMode = nextAudio; demoLevel = nextDemo;
+  antialias = aaMode != 0;
   accent = a; transitionMs = t; lookX = lx; lookY = ly;
   autoLook = d["autoLook"] | autoLook; multicolor = d["multicolor"] | multicolor;
-  antialias = d["antialias"] | antialias;
+  if (!object["antialias"].isUnbound() && object["aaMode"].isUnbound())
+    aaMode = (d["antialias"] | true) ? 1 : 0;
+  antialias = aaMode != 0;
   mirrorX = d["mirrorX"] | mirrorX;
   display.setMirrorX(mirrorX);
   blink = d["blink"] | blink; blackout = d["blackout"] | blackout;
@@ -213,6 +271,9 @@ void save() {
   prefs.putString("accent", accent); prefs.putBool("multi", multicolor);
   prefs.putBool("aa", antialias); prefs.putBool("autoLook", autoLook);
   prefs.putBool("mirrorX", mirrorX);
+  prefs.putInt("panels", panels); prefs.putInt("layout", layout);
+  prefs.putInt("aaMode", aaMode); prefs.putInt("aaThreshold", aaThreshold);
+  prefs.putInt("shader", shader); prefs.putInt("audioMode", audioMode);
   prefs.putFloat("lookX", lookX); prefs.putFloat("lookY", lookY);
   prefs.putInt("transition", transitionMs);
   server.send(200, "text/plain", "Saved");
@@ -233,7 +294,7 @@ void textPost() {
   message = next; textSpeed = rate; textRepeat = d["repeat"] | textRepeat;
   textActive = d["active"] | true;
   if (textActive) {
-    textPosition = W; diagnostic = "none"; reacting = false;
+    textPosition = width(); diagnostic = "none"; reacting = false;
     manualStart = millis(); manualHold = true;
   }
   dirty = true; state();
@@ -241,29 +302,31 @@ void textPost() {
 void frameGet() {
   static_assert(sizeof(CRGB) == 3, "Preview requires RGB888");
   server.sendHeader("Cache-Control", "no-store");
-  server.send_P(200, "application/octet-stream", (const char*)pixels, sizeof pixels);
+  server.send_P(200, "application/octet-stream", (const char*)pixels, count() * sizeof(CRGB));
 }
 void customGet() {
   JsonDocument d; JsonArray a = d.to<JsonArray>();
-  for (auto p : custom) { char h[7]; snprintf(h, sizeof h, "%02x%02x%02x", p.r, p.g, p.b); a.add(h); }
+  for (int i = 0; i < count(); ++i) {
+    CRGB p = custom[i]; char h[7]; snprintf(h, sizeof h, "%02x%02x%02x", p.r, p.g, p.b); a.add(h);
+  }
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
 void disabledGet() {
   JsonDocument d;
   JsonArray a = d.to<JsonArray>();
-  for (int i = 0; i < COUNT; ++i)
+  for (int i = 0; i < count(); ++i)
     if (disabledPixels[i / 8] & (1U << (i % 8))) a.add(i);
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
 void disabledPost() {
   JsonDocument d;
-  if (!body(d, true, 2048)) return;
-  if (d.size() > COUNT) { error("Too many pixel indices"); return; }
+  if (!body(d, true, 3072)) return;
+  if (d.size() > count()) { error("Too many pixel indices"); return; }
   uint8_t staged[sizeof disabledPixels] = {};
   for (JsonVariant v : d.as<JsonArray>()) {
     if (!v.is<int>()) { error("Pixel indices must be integers"); return; }
     int index = v.as<int>();
-    if (index < 0 || index >= COUNT) { error("Pixel index out of range"); return; }
+    if (index < 0 || index >= count()) { error("Pixel index out of range"); return; }
     staged[index / 8] |= (1U << (index % 8));
   }
   if (prefs.putBytes("disabled", staged, sizeof staged) != sizeof staged) {
@@ -275,14 +338,14 @@ void disabledPost() {
   disabledGet();
 }
 void customPost() {
-  JsonDocument d; if (!body(d, true, 4096)) return;
-  if (d.size() != COUNT) { error("Expected 256 colors"); return; }
+  JsonDocument d; if (!body(d, true, 6000)) return;
+  if (d.size() != count()) { error("Wrong number of colors for current panel count"); return; }
   for (JsonVariant v : d.as<JsonArray>())
     if (!v.is<const char*>() || !hexColor(v.as<String>())) { error("Invalid color"); return; }
-  CRGB staged[COUNT]; int i = 0;
+  CRGB staged[MAX_COUNT] = {}; int i = 0;
   for (JsonVariant v : d.as<JsonArray>()) staged[i++] = rgb(v.as<String>());
   File f = LittleFS.open("/custom.tmp", "w");
-  if (!f || f.write((uint8_t*)staged, sizeof staged) != sizeof staged) {
+  if (!f || f.write((uint8_t*)staged, count() * sizeof(CRGB)) != count() * sizeof(CRGB)) {
     if (f) f.close();
     LittleFS.remove("/custom.tmp");
     server.send(500, "text/plain", "Storage failed"); return;
@@ -291,7 +354,7 @@ void customPost() {
   if (!LittleFS.rename("/custom.tmp", "/custom.bin")) {
     server.send(500, "text/plain", "Storage failed"); return;
   }
-  memcpy(custom, staged, sizeof custom);
+  memcpy(custom, staged, count() * sizeof(CRGB));
   face = "custom"; textActive = false; diagnostic = "none";
   reacting = false; manualStart = millis(); manualHold = true;
   blackout = false; dirty = true; state();
@@ -302,6 +365,7 @@ void capabilities() {
   d["sensor"] = BOOP_PIN >= 0 ? "digital-active-low" : "not-configured";
   d["sensorPin"] = BOOP_PIN;
   d["renderer"] = "procedural-2d";
+  d["maxPanels"] = 2; d["micPin"] = 34;
   d["frameFormat"] = "rgb888"; d["textMaxLength"] = 96;
   JsonArray a = d["expressions"].to<JsonArray>();
   for (auto n : names) a.add(n);
@@ -313,6 +377,7 @@ void status() {
   d["fps"] = measuredFps; d["renderMs"] = renderMicros / 1000.0f;
   d["clients"] = WiFi.softAPgetStationNum();
   d["sensorActive"] = BOOP_PIN >= 0 && sensorLow;
+  d["audioLevel"] = audioLevel;
   d["ip"] = WiFi.softAPIP().toString();
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
@@ -344,25 +409,37 @@ void setup() {
   if (!hexColor(accent)) accent = "f472b6";
   multicolor = prefs.getBool("multi", true); antialias = prefs.getBool("aa", true);
   mirrorX = prefs.getBool("mirrorX", true);
+  panels = constrain(prefs.getInt("panels", 1), 1, 2);
+  display.setPanels(panels);
+  layout = constrain(prefs.getInt("layout", 0), 0, 2);
+  aaMode = constrain(prefs.getInt("aaMode", antialias ? 1 : 0), 0, 2);
+  antialias = aaMode != 0;
+  aaThreshold = constrain(prefs.getInt("aaThreshold", 0), 0, 90);
+  shader = constrain(prefs.getInt("shader", 0), 0, 3);
+  audioMode = constrain(prefs.getInt("audioMode", 0), 0, 2);
   display.setMirrorX(mirrorX);
   autoLook = prefs.getBool("autoLook", true);
   lookX = prefs.getFloat("lookX", 0); lookY = prefs.getFloat("lookY", 0);
   if (!isfinite(lookX) || fabsf(lookX) > 1) lookX = 0;
   if (!isfinite(lookY) || fabsf(lookY) > 1) lookY = 0;
   transitionMs = constrain(prefs.getInt("transition", 650), 0, 2000);
-  if (prefs.getBytesLength("disabled") == sizeof disabledPixels)
-    prefs.getBytes("disabled", disabledPixels, sizeof disabledPixels);
+  size_t maskSize = prefs.getBytesLength("disabled");
+  if (maskSize == sizeof disabledPixels || maskSize == 32)
+    prefs.getBytes("disabled", disabledPixels, maskSize);
   if (!validFace(face)) face = "happy";
   if (!hexColor(color)) color = "22d3ee";
-  fill_solid(custom, COUNT, CRGB::Black);
+  fill_solid(custom, MAX_COUNT, CRGB::Black);
   if (LittleFS.begin(false)) {
     File f = LittleFS.open("/custom.bin", "r");
-    if (f && f.size() == sizeof custom) f.read((uint8_t*)custom, sizeof custom);
+    if (f && (f.size() == 256 * sizeof(CRGB) || f.size() == sizeof custom))
+      f.read((uint8_t*)custom, f.size());
     if (f) f.close();
   } else Serial.println("LittleFS unavailable: upload filesystem image");
 #if BOOP_PIN >= 0
   pinMode(BOOP_PIN, INPUT_PULLUP);
 #endif
+  analogReadResolution(12);
+  pinMode(34, INPUT);
   // Use the local build secret when configured; otherwise preserve a random NVS secret.
   String password;
   const char* encodedPassword = PROTOGEN_STRINGIFY(PROTOGEN_AP_PASSWORD_HEX);
@@ -390,6 +467,7 @@ void setup() {
                 ssid.c_str(), password.c_str(), WiFi.softAPIP().toString().c_str());
   simulation.seed(esp_random());
   simulationAt = millis();
+  startupAt = simulationAt;
   smoothPrimary = floatColor(color); smoothAccent = floatColor(accent);
   server.on("/", HTTP_GET, []() {
     File f = LittleFS.open("/index.html", "r");
@@ -407,6 +485,7 @@ void setup() {
   server.on("/api/status", HTTP_GET, status);
   server.on("/api/diagnostics", HTTP_POST, diagnostics);
   server.on("/api/boop", HTTP_POST, testBoop);
+  server.on("/api/startup", HTTP_POST, []() { startupAt = millis(); dirty = true; state(); });
   server.on("/api/text", HTTP_POST, textPost);
   server.on("/api/blink", HTTP_POST, []() { simulation.blinkNow(); dirty = true; state(); });
   server.on("/api/frame", HTTP_GET, frameGet);
@@ -426,7 +505,7 @@ void loop() {
     uint32_t started = micros();
     render(now);
     renderMicros = micros() - started;
-    for (int i = 0; i < COUNT; ++i)
+    for (int i = 0; i < count(); ++i)
       if (disabledPixels[i / 8] & (1U << (i % 8))) pixels[i] = CRGB::Black;
     display.present(pixels, brightness * 255 / 100);
     ++frameCounter;

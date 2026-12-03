@@ -2,7 +2,7 @@
 
 Procedural expressions and a browser-based controller for a WS2812B protogen face, running entirely on an ESP32.
 
-An offline, phone-controlled animated face for one WS2812B 16×16 matrix. The ESP32 hosts a private Wi-Fi access point and local dashboard; no cloud connection is needed. This is original 2D procedural firmware inspired by the interaction patterns of ToasterBlaster and ProtoTracer, **not** a port of either project's display or 3D engine. See `SPEC.md` for architecture notes and future HUB75 plans.
+An offline, phone-controlled animated face for one or two chained WS2812B 16×16 matrices. The ESP32 hosts a private Wi-Fi access point and local dashboard; no cloud connection is needed. The 32×16 visor design is redrawn procedurally from the user's local reference images; the reference exports are not shipped with the firmware. This is not a port of another project's engine. See `SPEC.md` for future HUB75 plans.
 
 ## Build and connect
 
@@ -15,13 +15,15 @@ An offline, phone-controlled animated face for one WS2812B 16×16 matrix. The ES
 
 This is a local prototype: any device with the AP password can change settings or artwork. The HTTP API has no separate login or TLS. Do not bridge this AP to a public network or reuse this password elsewhere.
 
-**Safety:** Power the LEDs from a regulated, fused external 5 V supply, not the ESP32 USB/3.3 V output. Join grounds. Use a 5 V AHCT logic buffer, a 330–470 Ω data resistor and a ~1000 µF capacitor across the panel supply. A 256-pixel full-white array may demand up to 15.36 A in a conservative calculation; FastLED's 2 A estimate limit is not a fuse. Check supply, wiring, physical cutoff and ventilation before wearing; never test on an undersized supply. Avoid backfeeding USB when external power is present.
+**Safety:** Power the LEDs from a regulated, fused external 5 V supply, not the ESP32 USB/3.3 V output. Join grounds. Use a 5 V AHCT logic buffer, a 330–470 Ω data resistor and a ~1000 µF capacitor across the panel supply. A 256-pixel full-white array may demand up to 15.36 A (512 pixels up to 30.72 A) in a conservative calculation; FastLED's 2 A estimate limit is not a fuse. Check supply, wiring, physical cutoff and ventilation before wearing; never test on an undersized supply. Avoid backfeeding USB when external power is present.
 
 ## Controls
 
-- Eight procedural moods (happy, neutral, angry, sad, sleepy, surprised, wink, heart), plus custom artwork. `include/FaceSimulation.h` generates eyes, pupils, eyelids, mouth and cheeks from geometry. Eyes choose randomized points of interest, settle with a damped spring, and blink with continuous eyelid closure. There is no looping face-frame sequence.
+- Eight procedural moods (happy, neutral, angry, sad, sleepy, surprised, wink, heart), plus custom artwork. `include/FaceSimulation.h` generates paired visor eyes, a central bridge, pupils, mouth and cheeks from geometry. Eyes choose randomized points of interest, settle with a damped spring, and blink with continuous eyelid closure. There is no looping face-frame sequence.
 - Each mood's editable pose is isolated in `include/FaceSimulation/Moods/<Mood>.h`; the parameter order is documented in `MoodTypes.h`, and `MoodPresets.h` registers the presets. Shared facial geometry remains in `FaceSimulation.h`. To add a new mood, add its pose header and register its enum, preset and firmware expression name.
-- Change **Eye / primary color** and **Mouth / accent color**, choose Candy/Ember/Forest/Twilight palettes, or disable two-color shading. Enable **Smooth pixel edges** for 3×3 subpixel sampling: edge brightness changes smoothly even on the 16×16 panel.
+- Change **Eye / primary color** and **Mouth / accent color**, choose palettes, or disable two-color shading. Choose AA Off, Soft (3×3 samples), or Hard threshold; threshold discards dim edge pixels. Select Rainbow, Glitch or Pulse pixel effects; effects color face and text, but do not recolor custom artwork or diagnostics.
+- **Panel count** defaults to one 16×16. In single-panel mode choose compressed full visor, cropped left half, or cropped right half. Two-panel mode displays the native 32×16 design on a WS2812B chain (first panel DOUT to second DIN, not a P3/HUB75 panel). Each panel snakes horizontally from its top-left input. `include/Display.h` contains the mapping; verify real orientation with diagnostics. Changing panel count resizes the preview, custom-art canvas and bad-pixel editor. A saved custom image has the dimensions it was uploaded with; re-upload it after changing panel count.
+- **Audio bars** are off by default. Demo mode uses the level slider and requires no hardware. Analog mode samples a biased, **3.3 V-safe analog mic output** on ESP32 ADC1 GPIO34 (e.g. an appropriately powered MAX9814/MAX4466 module). Tie grounds, check actual module output voltage, and never connect a raw microphone or 5 V signal directly. No I2S microphone support is implied; absent/noisy microphones may show noise. Audio bars overlay the bottom of the face. **Replay startup reveal** replays the center-out reveal shown at boot.
 - **Mirror horizontally** flips the image in the physical output mapping to compensate for a panel whose DIN starts on the opposite side. It defaults on; toggle it in the dashboard if face/text reads backward. Saved in NVS.
 - **Mood transition** controls how quickly eye shape, mouth curvature and color approach the new mood (0 = instant; up to 2000 ms). Text/custom transitions crossfade. Rapidly switching moods retargets the current pose.
 - **Autonomous eye movement** gives irregular gaze and subtle head drift. Direction buttons switch to manual gaze; **Blink now** works with automatic blinking disabled too. **Motion speed** scales simulation time; text has a separate scroll speed.
@@ -30,9 +32,9 @@ This is a local prototype: any device with the AP password can change settings o
 - Preview reads actual RGB888 framebuffer snapshots from the ESP32 at up to 5 FPS, with timeout/reconnect feedback. It includes text, transitions and the bad-pixel mask. It is before physical brightness/current limiting and serpentine mapping. The physical renderer targets ~30 FPS independently; measured FPS and render time appear in Tools. Browser polling pauses when the tab is hidden.
 - Tools: test boop, corner mapping, pixel chase and RGB channels. Diagnostic modes time out after 10 seconds; blackout always overrides them. Device status shows heap, uptime, AP clients and sensor status.
 - Bad-pixel mask: enable selection beneath the live preview and tap a coordinate. Selection mode shows a grid and yellow X overlays. Masked logical pixels are sent black after composition in every mode, with the mask persisted in NVS.
-- Pixel editor supports drawing, erasing, image import and JSON export of one 16×16 RGB image. **Send custom face** saves `/custom.bin` in LittleFS. Existing 16×16 uploads are the only supported artwork format; this is not a multi-frame or 3D asset editor.
+- Pixel editor supports drawing, erasing, image import and JSON export at the active 16×16 or 32×16 dimensions. **Send custom face** saves `/custom.bin` in LittleFS. This is not a multi-frame or 3D asset editor.
 
-API: GET/POST `/api/state`, POST `/api/save`, GET/POST `/api/custom` (array of 256 six-character RGB hex strings), GET/POST `/api/disabled` (array of masked logical pixel indices 0–255), GET `/api/capabilities`, GET `/api/status`, POST `/api/diagnostics` (`{"mode":"none|corners|chase|rgb"}`), POST `/api/boop`. `/api/boop` simulates a manual proximity event for testing. State includes `activeFace` and `diagnostic`; capabilities advertises the current driver, logical dimensions, expressions and sensor pin.
+API: GET/POST `/api/state`, POST `/api/save`, GET/POST `/api/custom` (array of width×height six-character RGB hex strings), GET/POST `/api/disabled` (masked logical pixel indices), GET `/api/capabilities`, GET `/api/status`, POST `/api/diagnostics` (`{"mode":"none|corners|chase|rgb"}`), POST `/api/boop`, POST `/api/startup`. `/api/boop` simulates a manual proximity event. State includes `activeFace`, `diagnostic`, `panels` (1–2), `layout` (0 compressed, 1 left, 2 right), `aaMode` (0 off, 1 soft, 2 hard), `aaThreshold` (0–90), `shader` (0 off, 1 rainbow, 2 glitch, 3 pulse), `audioMode` (0 off, 1 demo, 2 analog) and `demoLevel` (0–100). Capabilities advertises the active dimensions.
 
 New endpoints:
 
@@ -55,14 +57,14 @@ Disabled by default. If your sensor provides a **3.3 V-safe, active-low digital 
 
 ## Future P3 64×32 panel
 
-`Display` in `include/Display.h` exposes driver type and logical dimensions; the web client reads capabilities instead of hardcoding face buttons. Rendering and custom storage are still **16×16 only**, and `WS2812Display` is the only driver. A P3 panel is usually HUB75, not WS2812: do **not** connect it to the existing one-wire data pin. Before implementing a separate HUB75 DMA driver and native 64×32 renderer/assets, identify the specific panel's connector, scan ratio, driver chips, refresh, power requirements and compatible ESP32/S3 board. See `SPEC.md` §13.
+`WS2812Display` in `include/Display.h` supports one or two chained 16×16 WS2812B matrices, not P3 panels. A P3 panel is usually HUB75, not WS2812: do **not** connect it to the existing one-wire data pin. Before implementing a separate HUB75 DMA driver and native 64×32 renderer/assets, identify the specific panel's connector, scan ratio, driver chips, refresh, power requirements and compatible ESP32/S3 board. See `SPEC.md` §13.
 
 ## Verification
 
 Host tests:
-- `node test/dashboard.cjs`: dashboard initialization, text submission/validation, gaze, colors, anti-aliasing, device-frame preview, and mask save failure recovery.
+- `node test/dashboard.cjs`: dashboard initialization, text submission/validation, controls, resizing, device-frame preview, and mask save failure recovery.
 - Compile `test/simulation.cpp` with a host C++11 compiler (MSVC: `cl /EHsc /std:c++14 test/simulation.cpp /Fe:simulation-test.exe`; GCC: `c++ -std=c++11 test/simulation.cpp -o simulation-test`), then run it. Exercises morph continuity, gaze changes, blinking, AA, deterministic seeding, bounded colors under timing stalls and text clipping. Optional first argument writes a PPM sheet of all moods.
 
 Build firmware **and** filesystem after changes: `pio run -e esp32dev`, then `pio run -e esp32dev -t buildfs`. Upload using USB; this repository does not publish prebuilt firmware.
 
-Physical checks still required: AP pairing/reconnect, measured FPS while preview is open, mood/color transitions, manual/automatic gaze, text completion/repeat/stop, blackout and bad-pixel priority, boop return, diagnostics timeout, custom artwork persistence and LED mapping. No hardware verification has been performed in this environment.
+Physical checks still required: AP pairing/reconnect, measured FPS while preview is open, mood/color transitions, manual/automatic gaze, text completion/repeat/stop, blackout and bad-pixel priority, boop return, diagnostics timeout, custom artwork persistence, LED chain orientation/power and analog mic calibration. No hardware verification has been performed in this environment.

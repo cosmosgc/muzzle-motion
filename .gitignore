@@ -7,3 +7,5 @@ simulation-test.exe
 simulation-test.obj
 # Unreferenced local pinout image; source/license not verified.
 determining-pins-on-esp32-v0-172u7vqwgxx51.webp
+# Local user reference art and exported sample arrays; not bundled into firmware.
+ref/

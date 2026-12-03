@@ -1,6 +1,7 @@
 // Host-only tests: cl /EHsc /std:c++14 test/simulation.cpp /Fe:simulation-test.exe
 // Or: c++ -std=c++11 test/simulation.cpp -o simulation-test
 #include "../include/FaceSimulation.h"
+#include "../include/FaceSimulation/Effects.h"
 #include "../include/TextScroller.h"
 #include <assert.h>
 #include <stdio.h>
@@ -54,6 +55,19 @@ int main(int argc, char** argv) {
   settle(s,Neutral);
   assert(fabsf(eyeEnergy(s)-openEnergy)<10);
   assert(distance(frame(s,true),frame(s,false))>100); // AA has a measurable effect
+  // Each single-panel visor view samples a different region of the same 32x16 design.
+  Color full=s.pixel(3,5,16,16,primary,accent,true,true,0);
+  Color left=s.pixel(3,5,16,16,primary,accent,true,true,1);
+  Color right=s.pixel(3,5,16,16,primary,accent,true,true,2);
+  assert(fabsf(full.r-left.r)+fabsf(full.g-left.g)+fabsf(full.b-left.b)>1);
+  assert(fabsf(left.r-right.r)+fabsf(left.g-right.g)+fabsf(left.b-right.b)>1);
+  assert(s.pixel(6,5,32,16,primary,accent,true,true,0).g>=0);
+  assert(effect(Color(0,120,0),3,4,100,1).r!=effect(Color(0,120,0),9,4,100,1).r);
+  assert(antialias(Color(2,5,7),1,0.1f).g==0);
+  assert(antialias(Color(80,120,80),2,0.1f).g==255);
+  float baseline=2048,level=0;
+  for(int i=0;i<100;++i) audioEnvelope(2048,baseline,level);
+  assert(audioEnvelope(3000,baseline,level)>0);
 
   Simulation a,b;
   a.seed(123);b.seed(123);
@@ -97,5 +111,5 @@ int main(int argc, char** argv) {
     }
     fclose(file);
   }
-  puts("PASS: mood morphs, gaze, blink, anti-aliasing, seeded simulation, bounded rendering, text clipping");
+  puts("PASS: visor moods/layouts, effects, audio envelope, gaze, blink, AA, seeded simulation, bounded rendering, text clipping");
 }

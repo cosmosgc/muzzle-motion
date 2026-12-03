@@ -14,7 +14,8 @@ function element(attributes = '') {
     fillRect(){ this.colors.push(this.fillStyle); }
   };
   const el = {
-    value: attrs.value || '', checked: false, dataset: {}, textContent: '', children: [],
+    value: attrs.value || '', width: Number(attrs.width)||0,height:Number(attrs.height)||0,
+    checked: false, dataset: {}, textContent: '', children: [],
     classList: { toggle(name, on){ if(on) classes.add(name); else classes.delete(name); } },
     getContext(){ return context; },
     setAttribute(){}, append(child){ this.children.push(child); },
@@ -29,7 +30,7 @@ function element(attributes = '') {
   all.push(el);
   return el;
 }
-for(const tag of html.matchAll(/<(?:input|button|canvas|div|p|span|small|output)\b([^>]*)>/g))element(tag[1]);
+for(const tag of html.matchAll(/<(?:input|button|canvas|div|p|span|small|output|select)\b([^>]*)>/g))element(tag[1]);
 const document = {
   hidden: false, activeElement: null,
   getElementById(id){ assert(elements.has(id), `Missing element ${id}`); return elements.get(id); },
@@ -43,7 +44,8 @@ const document = {
 const state = {
   face:'happy',activeFace:'happy',color:'22d3ee',accent:'f472b6',brightness:20,speed:100,
   transitionMs:650,antialias:true,multicolor:true,autoLook:true,lookX:0,lookY:0,
-  blink:true,blackout:false,reactions:true,textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false
+  blink:true,blackout:false,reactions:true,textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false,
+  panels:1,layout:0,aaMode:1,aaThreshold:0,shader:0,audioMode:0,demoLevel:0
 };
 let failMask = false, frameSize = 768;
 const sandbox = vm.createContext({
@@ -55,18 +57,18 @@ const sandbox = vm.createContext({
     if(endpoint==='disabled'&&body&&failMask)
       return {ok:false,text:async()=> 'Storage failed'};
     let data;
-    if(endpoint==='capabilities') data={width:16,height:16,driver:'ws2812b',sensorPin:-1,expressions:['happy','neutral','custom']};
+    if(endpoint==='capabilities') data={width:16*state.panels,height:16,driver:'ws2812b',sensorPin:-1,expressions:['happy','neutral','custom']};
     else if(endpoint==='state'){
       if(body)Object.assign(state,body);
       data={...state};
     }else if(endpoint==='status')data={ip:'192.168.4.1',uptimeMs:3000,freeHeap:150000,clients:1,sensorActive:false,fps:30,renderMs:3};
-    else if(endpoint==='custom')data=Array(256).fill('ff0000');
+    else if(endpoint==='custom')data=Array(256*state.panels).fill('ff0000');
     else if(endpoint==='disabled')data=body||[];
     else if(endpoint==='text'){
       state.textActive=body.active;
       state.activeFace=body.active?'text':state.face;
       data={...state};
-    }else if(endpoint==='blink')data={...state};
+    }else if(endpoint==='blink'||endpoint==='startup')data={...state};
     else if(endpoint==='save')data='Saved';
     else if(endpoint!=='frame')throw Error(`Unexpected endpoint ${endpoint}`);
     return {ok:true,json:async()=>data,text:async()=>data,
@@ -102,6 +104,14 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(state.color,'fbbf24');assert.equal(state.accent,'ef4444');
   el('antialias').checked=false;el('antialias').onchange();await run('queue');
   assert.equal(state.antialias,false);
+  el('shader').value='1';el('shader').onchange();await run('queue');
+  assert.equal(state.shader,1);
+  el('aaMode').value='2';el('aaMode').onchange();await run('queue');
+  assert.equal(state.aaMode,2);
+  el('audioMode').value='1';el('audioMode').onchange();await run('queue');
+  assert.equal(state.audioMode,1);
+  el('startup').onclick();await run('queue');
+  assert(calls.some(c=>c.endpoint==='startup'));
 
   // Device pixels, not the unsent red artwork, are used in preview.
   await run('previewLoop()');
@@ -118,5 +128,10 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(run('disabled.size'),0);assert.match(el('maskStatus').textContent,/Save failed/);
   failMask=false;el('preview').onpointerdown(tap);await run('queue');
   assert.equal(run('disabled.has(17)'),true);
+  el('panels').value='2';el('panels').onchange();await run('queue');await flush();
+  assert.equal(state.panels,2);
+  assert.equal(run('dimensions.width'),32);
+  assert.equal(el('preview').width,512);
+  assert.equal(run('pixels.length'),512);
   console.log('PASS: dashboard initialization, text controls/validation, gaze/palettes/AA, authoritative preview, mask failure recovery');
 })().catch(e=>{console.error(e);process.exitCode=1;});

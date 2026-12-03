@@ -53,6 +53,9 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <label>Mouth / accent color <input id="accent" type="color" value="#f472b6"></label>
   <label>Two-color shading <input type="checkbox" id="multicolor"></label>
   <label>Mirror horizontally <input type="checkbox" id="mirrorX"></label>
+  <label>Panel count <select id="panels"><option value="1">One 16×16 (current)</option><option value="2">Two chained 16×16 (32×16)</option></select></label>
+  <label>Single-panel visor view <select id="layout"><option value="0">Compressed full face</option><option value="1">Crop left half</option><option value="2">Crop right half</option></select></label>
+  <p class="hint">Two-panel mode expects a second 16×16 WS2812B chained to the first panel's DOUT. Use separate adequate 5 V power and common ground. Cropping only applies with one panel.</p>
   <div class="palette" aria-label="Color palettes">
     <button data-primary="22d3ee" data-accent="f472b6">Candy</button>
     <button data-primary="fbbf24" data-accent="ef4444">Ember</button>
@@ -63,9 +66,16 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <label>Motion speed <output id="speedLabel">1.00×</output><input id="speed" type="range" min="25" max="300" step="25" value="100"></label>
   <label>Mood transition <output id="transitionLabel">650 ms</output><input id="transitionMs" type="range" min="0" max="2000" step="50" value="650"></label>
   <label>Smooth pixel edges (anti-aliasing) <input type="checkbox" id="antialias"></label>
+  <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
+  <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
+  <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
+  <label>Audio bars <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option></select></label>
+  <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
+  <p class="hint">Analog mode is off by default. Only connect a 3.3 V-safe, biased analog microphone output to GPIO34 (ADC1), with common ground; never connect raw microphone or 5 V output. Demo mode uses the slider, not the microphone.</p>
+  <button id="startup">Replay startup reveal</button>
   <label>Automatic blink <input type="checkbox" id="blink"></label>
   <label>Autonomous eye movement <input type="checkbox" id="autoLook"></label>
-  <p class="hint">Eyes choose fresh points of interest and settle naturally. Mood changes reshape the eyes and mouth. Anti-aliasing uses dimmer edge pixels to soften movement on the 16×16 panel.</p>
+  <p class="hint">Eyes choose fresh points of interest and settle naturally. Mood changes reshape the visor and mouth. Soft AA uses dim edge pixels; Hard threshold makes crisp edges. Pixel effects color the face/text, not custom art or diagnostics.</p>
   <div class="gaze" aria-label="Manual gaze direction">
     <button data-x="-1" data-y="-1" aria-label="Look up left">↖</button>
     <button data-x="0" data-y="-1" aria-label="Look up">↑</button>
@@ -135,12 +145,18 @@ async function api(path,body){
 function status(s){$('status').textContent=s}
 function apply(s){
   state=s;
-  for(const k of ['brightness','speed','transitionMs'])if(document.activeElement!==$(k))$(k).value=s[k];
+  for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel'])
+    if(document.activeElement!==$(k))$(k).value=s[k]??0;
+  for(const k of ['panels','layout','aaMode','shader','audioMode'])$(k).value=s[k]??0;
   for(const k of ['color','accent'])if(document.activeElement!==$(k))$(k).value='#'+s[k];
   for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).checked=s[k];
   $('brightLabel').value=s.brightness+'%';
   $('speedLabel').value=(s.speed/100).toFixed(2)+'×';
   $('transitionLabel').value=s.transitionMs===0?'Instant':s.transitionMs+' ms';
+  $('aaThresholdLabel').value=(s.aaThreshold??0)+'%';
+  $('demoLevelLabel').value=(s.demoLevel??0)+'%';
+  $('layout').disabled=s.panels===2;
+  $('demoLevel').disabled=s.audioMode!==1;
   $('textStatus').textContent=s.textActive?'Text is running'+(s.activeFace!=='text'?' (currently hidden).':'.'):'Text is stopped.';
   document.querySelectorAll('[data-x]').forEach(b=>b.classList.toggle('active',!s.autoLook&&Number(b.dataset.x)===s.lookX&&Number(b.dataset.y)===s.lookY));
   $('activeFace').textContent=s.activeFace;
@@ -162,12 +178,12 @@ async function refresh(){
   });
 }
 function drawPixels(){
-  const {width:w,height:h}=dimensions;
-  ctx.clearRect(0,0,256,256);
-  pixels.forEach((c,i)=>{ctx.fillStyle='#'+c;ctx.fillRect(i%w*256/w,Math.floor(i/w)*256/h,256/w,256/h)});
+  const {width:w,height:h}=dimensions,cw=$('canvas').width/w,ch=$('canvas').height/h;
+  ctx.clearRect(0,0,$('canvas').width,$('canvas').height);
+  pixels.forEach((c,i)=>{ctx.fillStyle='#'+c;ctx.fillRect(i%w*cw,Math.floor(i/w)*ch,cw,ch)});
   ctx.strokeStyle='#293341';
-  for(let i=0;i<=w;i++){ctx.beginPath();ctx.moveTo(i*256/w,0);ctx.lineTo(i*256/w,256);ctx.stroke()}
-  for(let i=0;i<=h;i++){ctx.beginPath();ctx.moveTo(0,i*256/h);ctx.lineTo(256,i*256/h);ctx.stroke()}
+  for(let i=0;i<=w;i++){ctx.beginPath();ctx.moveTo(i*cw,0);ctx.lineTo(i*cw,$('canvas').height);ctx.stroke()}
+  for(let i=0;i<=h;i++){ctx.beginPath();ctx.moveTo(0,i*ch);ctx.lineTo($('canvas').width,i*ch);ctx.stroke()}
 }
 function paint(e){
   const r=$('canvas').getBoundingClientRect(),{width:w,height:h}=dimensions;
@@ -175,15 +191,15 @@ function paint(e){
   if(x>=0&&x<w&&y>=0&&y<h){pixels[y*w+x]=erase?'000000':$('brush').value.slice(1);drawPixels()}
 }
 function drawPreview(){
-  const {width:w,height:h}=dimensions,cw=256/w,ch=256/h;
+  const {width:w,height:h}=dimensions,cw=$('preview').width/w,ch=$('preview').height/h;
   for(let i=0;i<w*h;i++){
     preview.fillStyle=`rgb(${deviceFrame[i*3]},${deviceFrame[i*3+1]},${deviceFrame[i*3+2]})`;
     preview.fillRect(i%w*cw,Math.floor(i/w)*ch,cw,ch);
   }
   if(maskMode){
     preview.strokeStyle='#516275';preview.lineWidth=1;
-    for(let x=0;x<=w;x++){preview.beginPath();preview.moveTo(x*cw,0);preview.lineTo(x*cw,256);preview.stroke()}
-    for(let y=0;y<=h;y++){preview.beginPath();preview.moveTo(0,y*ch);preview.lineTo(256,y*ch);preview.stroke()}
+    for(let x=0;x<=w;x++){preview.beginPath();preview.moveTo(x*cw,0);preview.lineTo(x*cw,$('preview').height);preview.stroke()}
+    for(let y=0;y<=h;y++){preview.beginPath();preview.moveTo(0,y*ch);preview.lineTo($('preview').width,y*ch);preview.stroke()}
     disabled.forEach(i=>{
       const x=i%w*cw,y=Math.floor(i/w)*ch;
       preview.fillStyle='#fbbf24';preview.fillRect(x,y,cw,ch);
@@ -211,6 +227,7 @@ async function init(){
     $('faces').replaceChildren();
     const cap=await api('capabilities');
     dimensions={width:cap.width,height:cap.height};
+    for(const id of ['canvas','preview']){$(id).width=cap.width*16;$(id).height=cap.height*16}
     $('hardware').textContent=`${cap.driver.toUpperCase()} ${cap.width} × ${cap.height}`;
     $('sensorInfo').textContent=cap.sensorPin<0?'Sensor not configured · test the reaction from this page':
       `Digital active-low sensor on GPIO${cap.sensorPin} · test the reaction from this page`;
@@ -230,11 +247,22 @@ async function init(){
   }catch(e){status('Connection failed: '+e.message)}
   finally{initializing=false}
 }
-for(const k of ['brightness','speed','transitionMs']){
-  $(k).oninput=()=>$(k==='brightness'?'brightLabel':k==='speed'?'speedLabel':'transitionLabel').value=
-    k==='brightness'?$(k).value+'%':k==='speed'?(Number($(k).value)/100).toFixed(2)+'×':$(k).value+' ms';
+for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel']){
+  $(k).oninput=()=>{
+    const labels={brightness:'brightLabel',speed:'speedLabel',transitionMs:'transitionLabel',
+      aaThreshold:'aaThresholdLabel',demoLevel:'demoLevelLabel'};
+    $(labels[k]).value=k==='speed'?(Number($(k).value)/100).toFixed(2)+'×':
+      k==='transitionMs'?$(k).value+' ms':$(k).value+'%';
+  };
   $(k).onchange=()=>update({[k]:Number($(k).value)});
 }
+for(const k of ['layout','aaMode','shader','audioMode'])
+  $(k).onchange=()=>update({[k]:Number($(k).value)});
+$('panels').onchange=()=>action(async()=>{
+  apply(await api('state',{panels:Number($('panels').value)}));
+  ready=false;maskMode=false;lastPixel='';
+}).then(()=>init());
+$('startup').onclick=()=>action(async()=>{apply(await api('startup',{}));status('Startup reveal replayed')});
 for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).onchange=()=>update({[k]:$(k).checked});
 for(const k of ['color','accent'])$(k).onchange=()=>update({[k]:$(k).value.slice(1)});
 document.querySelectorAll('[data-primary]').forEach(b=>b.onclick=()=>update({
