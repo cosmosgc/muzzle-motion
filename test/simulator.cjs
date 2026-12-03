@@ -1,0 +1,77 @@
+// Dependency-free API regression suite for both browser-only display profiles.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const code = fs.readFileSync(path.join(__dirname, '../simulator/sim-api.js'), 'utf8');
+
+async function check(kind, panelWidth, height) {
+  const store = new Map();
+  let time = 2000;
+  const window = {fetch: () => { throw Error('Simulator must not call the real API'); }};
+  const context = vm.createContext({
+    window, Response, Uint8Array, Math, performance: {now: () => time},
+    localStorage: {
+      getItem: key => store.get(key) || null,
+      setItem: (key, value) => store.set(key, value)
+    },
+    document: {
+      currentScript: {dataset: {kind}},
+      addEventListener() {}
+    }
+  });
+  vm.runInContext(code, context);
+  const get = async route => {
+    const response = await window.fetch('/api/' + route);
+    assert.equal(response.status, 200, route);
+    return response.json();
+  };
+  const post = (route, value) => window.fetch('/api/' + route, {
+    method: 'POST', body: JSON.stringify(value)
+  });
+  assert.equal((await get('capabilities')).width, panelWidth * (kind === 'hub75' ? 2 : 1));
+  const frame = () => window.fetch('/api/frame').then(r => r.arrayBuffer());
+  assert.equal((await frame()).byteLength, panelWidth * height * (kind === 'hub75' ? 2 : 1) * 3);
+  const state = await get('state');
+  assert.equal(state.panels, kind === 'hub75' ? 2 : 1);
+  let response = await post('state', {face:'sad',shader:1,panels:1,brightness:10});
+  assert.equal(response.status, 200);
+  assert.equal((await get('capabilities')).width, panelWidth);
+  assert.equal((await frame()).byteLength, panelWidth * height * 3);
+  response = await post('custom', ['ff0000']);
+  assert.equal(response.status, 400);
+  response = await post('custom', Array(panelWidth * height).fill('00ff00'));
+  assert.equal(response.status, 200);
+  assert.equal((await get('custom')).length, panelWidth * height);
+  response = await post('disabled', [0, panelWidth * height - 1]);
+  assert.equal(response.status, 200);
+  assert.equal((await get('disabled')).length, 2);
+  time += 1500;
+  const bytes = new Uint8Array(await frame());
+  assert.equal(bytes[0], 0, 'masked output must be black');
+  assert.equal(bytes[1], 0, 'masked output must be black');
+  assert.equal(bytes[2], 0, 'masked output must be black');
+  response = await post('state', {audioMode:4});
+  assert.equal(response.status, 200);
+  response = await post('audio', Array(16).fill(35));
+  assert.equal(response.status, 200);
+  response = await post('audio', [101]);
+  assert.equal(response.status, 400);
+  response = await post('diagnostics', {mode:'corners'});
+  assert.equal(response.status, 200);
+  assert.equal((await get('state')).activeFace, 'diagnostic');
+  response = await post('text', {message:'HELLO',active:true});
+  assert.equal(response.status, 200);
+  assert.equal((await get('state')).activeFace, 'text');
+  assert.equal((await post('save', {})).status, 200);
+  assert(store.has('muzzle-motion-simulator-' + kind));
+  assert.equal((await get('network')).ip, 'browser simulation');
+  for(const route of ['blink','boop','startup'])
+    assert.equal((await post(route, {})).status, 200);
+}
+
+(async () => {
+  await check('ws2812', 16, 16);
+  await check('hub75', 64, 32);
+  console.log('PASS: WS2812B/HUB75 simulator dimensions, tooling, artwork, masks, frames and isolation');
+})().catch(error => { console.error(error); process.exitCode = 1; });

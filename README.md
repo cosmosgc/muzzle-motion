@@ -1,13 +1,13 @@
 # Muzzle Motion
 
-Procedural expressions and a browser-based controller for a WS2812B protogen face, running entirely on an ESP32.
+Procedural expressions and a browser-based controller for WS2812B faces and an experimental HUB75 profile on a classic ESP32.
 
-An offline, phone-controlled animated face for one or two chained WS2812B 16×16 matrices. The ESP32 hosts a password-protected recovery hotspot by default or joins your trusted home Wi‑Fi; no cloud connection is needed. The 32×16 visor design is redrawn procedurally from the user's local reference images; the reference exports are not shipped with the firmware. This is not a port of another project's engine. See `SPEC.md` for future HUB75 plans.
+An offline, phone-controlled animated face for one or two chained WS2812B 16×16 matrices. A separate **experimental, untested-on-panel** profile drives standard 64×32 HUB75, with optional two-panel 128×32 mode. The ESP32 hosts a password-protected recovery hotspot by default or joins your trusted home Wi‑Fi; no cloud connection is needed. The 32×16 visor design is redrawn procedurally from the user's local reference images; the reference exports are not shipped with the firmware. This is not a port of another project's engine.
 
 ## Build and connect
 
 1. Install VS Code and PlatformIO. Copy `.env.example` to `.env` and set a private WPA2 password (8–63 letters, digits, `_` or `-`). `.env` is ignored by Git. Without it, firmware generates a random AP password and prints it to serial.
-2. Build firmware and website filesystem: `pio run -e esp32dev`, then `pio run -e esp32dev -t buildfs`. **Back up custom artwork before upgrading from older firmware:** Bluetooth support uses the `no_ota.csv` 4 MB partition layout (2 MB app); changing partition layout may invalidate the old LittleFS data. This build does not support OTA updates.
+2. Choose a profile: `esp32dev` for WS2812B or `esp32dev-hub75` for **experimental HUB75 only**. Build its firmware and website filesystem with `pio run -e <profile>` and `pio run -e <profile> -t buildfs`. Both use `no_ota.csv` (2 MB app, no OTA). **Back up custom artwork before changing profiles or upgrading:** changing partitions or uploading LittleFS replaces `/custom.bin`. Images from one profile must not be flashed to the other display setup.
 3. The current profile assumes a **classic ESP32-WROOM DevKit**, GPIO16 (the board pin labeled RX2), GRB, serpentine rows starting top-left, and horizontal mirroring. Check `include/Display.h` against your board and matrix. If you change `.env`, rebuild and reflash firmware.
 4. With matrix power disconnected, upload firmware: `pio run -e esp32dev -t upload`. Upload website files separately: `pio run -e esp32dev -t uploadfs`. **Back up custom artwork first:** filesystem upload replaces `/custom.bin`.
 5. Open serial monitor at 115200 (`pio device monitor -b 115200`) to see the recovery SSID, configured password and URL. Connect your phone to the `Protogen-XXXX` hotspot, stay connected if it warns "no internet", then open `http://192.168.4.1/`. In the **Network** tab you can save a local Wi‑Fi SSID/password. After joining, the hotspot is turned off and the controller moves to the station IP shown on serial and the Network tab. If the network is unavailable, the hotspot remains/returns and connection retries continue. The password is stored in NVS, never returned by the API.
@@ -15,7 +15,7 @@ An offline, phone-controlled animated face for one or two chained WS2812B 16×16
 
 ### Local USB installer
 
-On Windows, double-click `build-installer.bat` in this folder. It builds both firmware and LittleFS images into `.pio/build/esp32dev/` for the local `../install.php` page at `http://localhost:3000/Protogen/install.php`. The installer flashes the current `no_ota.csv` partition layout, including LittleFS at `0x210000`; no merged binary or committed build artifact is needed. Back up custom artwork first: the installer replaces the filesystem image. The PHP installer lives outside this repository and must be served locally by PHP.
+On Windows, double-click `build-installer.bat` in this folder. It builds **separate** firmware and LittleFS images in `.pio/build/esp32dev/` and `.pio/build/esp32dev-hub75/`. Choose the corresponding profile in `http://localhost:3000/Protogen/install.php`. Each manifest has its own artifact URLs; both use LittleFS at `0x210000`. No generated binaries are committed. Back up custom artwork first: installation replaces the filesystem image. The canonical PHP installer is now in `installer/install.php`; the parent `../install.php` is a tiny local wrapper for the original URL.
 
 This is a local prototype: any device with the AP password—or any device on the same LAN when station mode is connected—can change settings or artwork. The HTTP API has no separate login or TLS. Use a trusted private LAN, do not port-forward it or reuse the hotspot password elsewhere. Bluetooth pairing is for audio only; it cannot change settings.
 
@@ -62,16 +62,26 @@ A software mask can only send black data; WS2812B pixels share the panel's 5 V r
 
 Disabled by default. If your sensor provides a **3.3 V-safe, active-low digital output**, wire it to an available board-appropriate GPIO and build with `build_flags = -D BOOP_PIN=25` (GPIO25 is an example for a classic ESP32; confirm your wiring and avoid pin conflicts). Wire a shared ground; do **not** feed a 5 V output directly into an ESP32 pin. A pull-up, 40 ms activation debounce, 2 s cooldown and 4 s manual-selection priority are applied. A boop briefly shows a heart, then returns to the selected face. If you have a VL53L0X or analog microphone instead, do not enable this digital input: those need separate drivers, calibration and pin planning. Sensor absence never blocks the controller.
 
-## Future P3 64×32 panel
+## HUB75 64×32 (experimental, not hardware-certified)
 
-`WS2812Display` in `include/Display.h` supports one or two chained 16×16 WS2812B matrices, not P3 panels. A P3 panel is usually HUB75, not WS2812: do **not** connect it to the existing one-wire data pin. Before implementing a separate HUB75 DMA driver and native 64×32 renderer/assets, identify the specific panel's connector, scan ratio, driver chips, refresh, power requirements and compatible ESP32/S3 board. See `SPEC.md` §13.
+`esp32dev-hub75` uses the [ESP32-HUB75-MatrixPanel-DMA library](https://github.com/mrcodetastic/ESP32-HUB75-MatrixPanel-DMA) pinned at 3.0.11, with 4-bit color depth, standard 1/16-scan 64×32, one or two horizontally chained panels, and the library's classic ESP32 default pin map: R1=25, G1=26, B1=27, R2=14, G2=12, B2=13, A=23, B=19, C=5, D=17, LAT=4, OE=15, CLK=16 (E unused). **Do not assume your P3 panel uses this scan type or pinout.** HUB75 needs a ribbon connector, many signal wires, and a separate appropriately rated, fused 5 V supply—not the one-wire WS2812B hookup. GPIO12/5/15 are strapping pins; confirm board boot and safe level shifting before wiring. This firmware does not verify the panel's driver chips, DMA allocation, scan order, refresh, brightness or Wi‑Fi/Bluetooth coexistence. A failed DMA initialization leaves display output disabled and reports an error on serial. Identify and test actual hardware before wearable use. See `SPEC.md` §13 for remaining hardware planning.
+
+The same dashboard/API and tools run in this profile; dimensions are 64×32 or 128×32. Custom artwork and bad-pixel masks are separate sizes: changing panel count requires re-uploading artwork. On a classic ESP32, large artwork transfers and 128×32 with Wi‑Fi/Bluetooth can exhaust RAM or lower frame rate; this is **not proven** on hardware. A board with PSRAM and a revised pin map may be needed.
+
+### Browser simulators (no panel required)
+
+- `http://localhost:3000/Protogen/ws2812/` — one 16×16 or two 16×16 WS2812B matrices.
+- `http://localhost:3000/Protogen/hub75/` — one 64×32 or two 64×32 panels (128×32).
+
+Both reuse the actual tabbed dashboard and simulate its API locally: expressions, gaze, text, artwork import/export, mask, diagnostics, audio modes and save/reload in browser storage. The browser renderer approximates the firmware's visual behavior, **not** real timing or HUB75 scan mapping. Analog/Bluetooth audio use generated test bands. The optional computer mic button requires a secure context (localhost qualifies) and explicit permission; it does not send recordings to the ESP32. The Network tab is disabled to avoid requesting actual Wi‑Fi credentials. Nothing from a simulator is flashed. For a new checkout at `webroot/Protogen/protogen`, copy the three tiny PHP entrypoints in `web-root/` to `webroot/Protogen/`, preserving their `hub75/` and `ws2812/` subdirectories. This preserves the original installer and simulator URLs.
 
 ## Verification
 
 Host tests:
 - `node test/dashboard.cjs`: dashboard initialization, text submission/validation, controls, resizing, device-frame preview, and mask save failure recovery.
+- `node test/simulator.cjs`: both simulator profiles, dimensions, simulated API, preview, artwork, masks and error handling.
 - Compile `test/simulation.cpp` with a host C++11 compiler (MSVC: `cl /EHsc /std:c++14 test/simulation.cpp /Fe:simulation-test.exe`; GCC: `c++ -std=c++11 test/simulation.cpp -o simulation-test`), then run it. Exercises morph continuity, gaze changes, blinking, AA, deterministic seeding, bounded colors under timing stalls and text clipping. Optional first argument writes a PPM sheet of all moods.
 
-Build firmware **and** filesystem after changes: `pio run -e esp32dev`, then `pio run -e esp32dev -t buildfs`. Upload using USB; this repository does not publish prebuilt firmware.
+Build firmware **and** filesystem after changes for the selected profile: `pio run -e esp32dev` or `pio run -e esp32dev-hub75`, followed by `-t buildfs` for the same environment. Upload using USB; this repository does not publish prebuilt firmware.
 
 Physical checks still required: AP/LAN handoff and fallback, Android microphone permission and speaker routing, frequency-bar responsiveness, Bluetooth pairing, measured FPS while preview is open (especially with analog capture), mood/color transitions, manual/automatic gaze, text completion/repeat/stop, blackout and bad-pixel priority, boop return, diagnostics timeout, custom artwork persistence, LED chain orientation/power and analog mic calibration. No hardware verification has been performed in this environment.

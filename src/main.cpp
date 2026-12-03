@@ -6,7 +6,11 @@
 #include <ArduinoJson.h>
 #include <esp_system.h>
 #include <BluetoothA2DPSink.h>
+#ifdef PROTOGEN_HUB75
+#include "Hub75Display.h"
+#else
 #include "Display.h"
+#endif
 #include "AudioSpectrum.h"
 #include "FaceSimulation.h"
 #include "FaceSimulation/Effects.h"
@@ -23,9 +27,14 @@
 #define PROTOGEN_STRINGIFY_INNER(value) #value
 #define PROTOGEN_STRINGIFY(value) PROTOGEN_STRINGIFY_INNER(value)
 
-constexpr int H = 16, MAX_COUNT = 512;
-constexpr uint32_t FRAME_MS = 33, REACTION_MS = 1500, MANUAL_HOLD_MS = 4000;
+#ifdef PROTOGEN_HUB75
+constexpr int H = 32, PANEL_WIDTH = 64, MAX_COUNT = 4096;
+Hub75Display display;
+#else
+constexpr int H = 16, PANEL_WIDTH = 16, MAX_COUNT = 512;
 WS2812Display display;
+#endif
+constexpr uint32_t FRAME_MS = 33, REACTION_MS = 1500, MANUAL_HOLD_MS = 4000;
 WebServer server(80);
 Preferences prefs;
 CRGB pixels[MAX_COUNT], custom[MAX_COUNT];
@@ -292,9 +301,9 @@ void render(uint32_t now) {
     }
     for (int x = 0; x < w; ++x) {
       int band = x * audiofx::Bands / w;
-      int bar = (currentBands[band] * 8 + 99) / 100;
+      int bar = (currentBands[band] * (H / 2) + 99) / 100;
       for (int y = H - 1; y >= H - bar; --y)
-        point(x, y, y < 12 ? CRGB(255, 80, 140) : CRGB(30, 220, 240));
+        point(x, y, y < H - 4 ? CRGB(255, 80, 140) : CRGB(30, 220, 240));
     }
   } else { audioLevel = 0; memset(currentBands, 0, sizeof currentBands); }
   // Reveal from the center on boot or explicit replay. Diagnostics override this.
@@ -302,7 +311,7 @@ void render(uint32_t now) {
     float progress = facefx::clamp((now - startupAt) / 1300.0f);
     for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x)
       if (fabsf(x + 0.5f - w / 2.0f) > progress * w / 2.0f ||
-          fabsf(y - 7.5f) > progress * 8.0f) pixels[y * w + x] = CRGB::Black;
+           fabsf(y + 0.5f - H / 2.0f) > progress * H / 2.0f) pixels[y * w + x] = CRGB::Black;
   }
 }
 
@@ -503,7 +512,7 @@ void disabledGet() {
 }
 void disabledPost() {
   JsonDocument d;
-  if (!body(d, true, 3072)) return;
+  if (!body(d, true, MAX_COUNT * 5 + 64)) return;
   if (d.size() > count()) { error("Too many pixel indices"); return; }
   uint8_t staged[sizeof disabledPixels] = {};
   for (JsonVariant v : d.as<JsonArray>()) {
@@ -521,23 +530,28 @@ void disabledPost() {
   disabledGet();
 }
 void customPost() {
-  JsonDocument d; if (!body(d, true, 6000)) return;
+  JsonDocument d; if (!body(d, true, MAX_COUNT * 9 + 64)) return;
   if (d.size() != count()) { error("Wrong number of colors for current panel count"); return; }
   for (JsonVariant v : d.as<JsonArray>())
     if (!v.is<const char*>() || !hexColor(v.as<String>())) { error("Invalid color"); return; }
-  CRGB staged[MAX_COUNT] = {}; int i = 0;
+  CRGB* staged = (CRGB*)malloc(count() * sizeof(CRGB));
+  if (!staged) { server.send(503, "text/plain", "Insufficient memory for artwork"); return; }
+  int i = 0;
   for (JsonVariant v : d.as<JsonArray>()) staged[i++] = rgb(v.as<String>());
   File f = LittleFS.open("/custom.tmp", "w");
   if (!f || f.write((uint8_t*)staged, count() * sizeof(CRGB)) != count() * sizeof(CRGB)) {
     if (f) f.close();
+    free(staged);
     LittleFS.remove("/custom.tmp");
     server.send(500, "text/plain", "Storage failed"); return;
   }
   f.close();
   if (!LittleFS.rename("/custom.tmp", "/custom.bin")) {
+    free(staged);
     server.send(500, "text/plain", "Storage failed"); return;
   }
   memcpy(custom, staged, count() * sizeof(CRGB));
+  free(staged);
   face = "custom"; textActive = false; diagnostic = "none";
   reacting = false; manualStart = millis(); manualHold = true;
   blackout = false; dirty = true; state();
@@ -548,7 +562,7 @@ void capabilities() {
   d["sensor"] = BOOP_PIN >= 0 ? "digital-active-low" : "not-configured";
   d["sensorPin"] = BOOP_PIN;
   d["renderer"] = "procedural-2d";
-  d["maxPanels"] = 2; d["micPin"] = 34;
+  d["maxPanels"] = 2; d["panelWidth"] = PANEL_WIDTH; d["micPin"] = 34;
   d["audioBands"] = audiofx::Bands;
   d["frameFormat"] = "rgb888"; d["textMaxLength"] = 96;
   JsonArray a = d["expressions"].to<JsonArray>();
@@ -618,7 +632,7 @@ void setup() {
   fill_solid(custom, MAX_COUNT, CRGB::Black);
   if (LittleFS.begin(false)) {
     File f = LittleFS.open("/custom.bin", "r");
-    if (f && (f.size() == 256 * sizeof(CRGB) || f.size() == sizeof custom))
+    if (f && (f.size() == PANEL_WIDTH * H * sizeof(CRGB) || f.size() == sizeof custom))
       f.read((uint8_t*)custom, f.size());
     if (f) f.close();
   } else Serial.println("LittleFS unavailable: upload filesystem image");

@@ -1,0 +1,348 @@
+(() => {
+  'use strict';
+  const kind = document.currentScript.dataset.kind;
+  const panelWidth = kind === 'hub75' ? 64 : 16;
+  const height = kind === 'hub75' ? 32 : 16;
+  const storageKey = 'muzzle-motion-simulator-' + kind;
+  const names = ['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom'];
+  const targets = [
+    [.82,1,0,0,0,0,.6], [1,.1,0,0,0,0,0], [.65,-.7,1,0,0,0,0],
+    [.75,-1,-.7,0,0,0,.2], [.15,0,0,0,0,0,0], [1.2,0,0,1,0,0,0],
+    [.9,.8,0,0,1,0,.7], [.85,1,0,0,0,1,.7]
+  ];
+  const defaults = {
+    face:'happy',color:'22d3ee',accent:'f472b6',brightness:20,speed:100,
+    blink:true,blackout:false,reactions:true,multicolor:true,antialias:true,mirrorX:true,
+    panels:kind==='hub75'?2:1,layout:0,aaMode:1,aaThreshold:0,shader:0,audioMode:0,
+    demoLevel:0,autoLook:true,lookX:0,lookY:0,transitionMs:650,
+    textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false,diagnostic:'none'
+  };
+  let saved;
+  try { saved=JSON.parse(localStorage.getItem(storageKey)||'null'); } catch { saved=null; }
+  let state={...defaults,...(saved?.state||{})};
+  state.panels=state.panels===2?2:1;
+  const count=()=>panelWidth*state.panels*height, width=()=>panelWidth*state.panels;
+  let artwork=Array.isArray(saved?.artwork)?saved.artwork.slice(0,count()):[];
+  let disabled=new Set(Array.isArray(saved?.disabled)?saved.disabled:[]);
+  let simulatedSsid=saved?.ssid||'';
+  let pose=targets[0].slice(),gaze=[0,0],gazeTarget=[0,0],head=0;
+  let lastTick=performance.now(),blinkAge=1,nextBlink=3,attention=0,now=lastTick;
+  let textPosition=width(),boopUntil=0,diagUntil=0,openingUntil=now+1300;
+  let bandValues=Array(16).fill(0),externalBands=Array(16).fill(0),externalAt=0;
+  let microphone=null, analyser=null, microphoneBytes=null, audioContext=null;
+  const originalFetch=window.fetch.bind(window);
+  const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x)),mix=(a,b,t)=>a+(b-a)*t;
+  const rgb=s=>[0,2,4].map(i=>parseInt(s.slice(i,i+2),16)||0);
+  const blend=(a,b,t)=>a.map((v,i)=>mix(v,b[i],t));
+  const activeFace=()=>state.blackout?'blackout':state.diagnostic!=='none'?'diagnostic':
+    now<boopUntil?'boop':state.textActive?'text':state.face;
+  const stateCopy=()=>({...state,activeFace:activeFace()});
+  const persist=()=>localStorage.setItem(storageKey,JSON.stringify({
+    state,artwork,disabled:[...disabled],ssid:simulatedSsid
+  }));
+  const glyphs=[
+    [14,17,17,31,17,17,17],[30,17,17,30,17,17,30],[14,17,16,16,16,17,14],
+    [30,17,17,17,17,17,30],[31,16,16,30,16,16,31],[31,16,16,30,16,16,16],
+    [14,17,16,23,17,17,14],[17,17,17,31,17,17,17],[14,4,4,4,4,4,14],
+    [7,2,2,2,2,18,12],[17,18,20,24,20,18,17],[16,16,16,16,16,16,31],
+    [17,27,21,21,17,17,17],[17,25,21,19,17,17,17],[14,17,17,17,17,17,14],
+    [30,17,17,30,16,16,16],[14,17,17,17,21,18,13],[30,17,17,30,20,18,17],
+    [15,16,16,14,1,1,30],[31,4,4,4,4,4,4],[17,17,17,17,17,17,14],
+    [17,17,17,17,17,10,4],[17,17,17,21,21,21,10],[17,17,10,4,10,17,17],
+    [17,17,10,4,4,4,4],[31,1,2,4,8,16,31],
+    [14,17,19,21,25,17,14],[4,12,4,4,4,4,14],[14,17,1,2,4,8,31],
+    [30,1,1,14,1,1,30],[2,6,10,18,31,2,2],[31,16,16,30,1,1,30],
+    [14,16,16,30,17,17,14],[31,1,2,4,8,8,8],[14,17,17,14,17,17,14],
+    [14,17,17,15,1,1,14],
+    [14,17,1,2,4,0,4],[4,4,4,4,4,0,4],[0,0,0,0,0,0,4],
+    [0,0,4,0,4,0,0],[0,0,0,31,0,0,0],[0,4,4,31,4,4,0],
+    [2,4,8,8,8,4,2],[8,4,2,2,2,4,8],[0,0,0,0,4,4,8],
+    [1,2,2,4,8,8,16],[0,0,0,0,0,0,31],[4,4,8,0,0,0,0]
+  ];
+  const glyphRow=(char,y)=>{
+    if(y<0||y>=7||char===' ')return 0;
+    const c=char.toUpperCase(),letter=c.charCodeAt(0)-65,digit=c.charCodeAt(0)-48;
+    if(letter>=0&&letter<26)return glyphs[letter][y];
+    if(digit>=0&&digit<10)return glyphs[26+digit][y];
+    return glyphs[36+Math.max(0,"?!.:-+(),/_'".indexOf(c))][y];
+  };
+  const lit=(text,x,y)=>x>=0&&x<text.length*6&&x%6<5&&
+    Boolean(glyphRow(text[Math.floor(x/6)],y)&(1<<(4-x%6)));
+  const textCoverage=(x,y)=>{
+    const source=x-textPosition,ix=Math.floor(source);
+    if(!state.aaMode)return lit(state.message,Math.floor(source+.5),y)?1:0;
+    return (lit(state.message,ix,y)?1-(source-ix):0)+
+      (lit(state.message,ix+1,y)?source-ix:0);
+  };
+  function sample(x,y,primary,accent){
+    const ink=state.multicolor?blend(primary,accent,clamp(y/16)):primary;
+    const trim=state.multicolor?accent:primary;
+    let result=[0,0,0], yy=y-head,shut=blinkAge<.075?clamp(blinkAge/.075):
+      clamp(1-(blinkAge-.075)/.16);
+    for(let eye=0;eye<2;eye++){
+      const cx=eye?24.2:7.8,dx=x-cx-gaze[0]*.5,dy=yy-5.3-gaze[1]*.25;
+      const open=pose[0]*(1-shut)*(eye?1-pose[4]:1),ry=.22+2.15*open;
+      const outer=eye?dx:-dx;
+      const top=-ry+Math.max(0,outer)*.18-pose[2]*(eye?-dx:dx)*.23;
+      const bottom=ry-Math.max(0,outer)*.35;
+      let inside=Math.abs(dx)<4.7&&dy>top&&dy<bottom&&
+        Math.abs(dx)/4.7+Math.max(0,-dy)/(ry*2.5)<1.32;
+      if(open>.3&&pose[1]>0)
+        inside=inside&&dy<mix(3.4,.8+dx*dx*.12,pose[1]*.65);
+      if(inside){
+        result=ink;
+        const px=dx-gaze[0]*1.45,py=dy-gaze[1]*.75;
+        if(open>.22&&px*px/.85+py*py/1.5<1)result=trim.map(v=>v*.04);
+        if(open>.45&&(px+.4)**2+(py+.6)**2<.16)
+          result=blend(ink,[255,255,255],.65);
+      }
+    }
+    if(Math.abs(x-16)<.65&&Math.abs(yy-2.2)<.5)result=trim;
+    const mx=x-16,my=yy-13.4,curve=pose[1]*(1-mx*mx/27);
+    const mouth=mix(Math.abs(my-curve),
+      Math.abs(Math.sqrt(mx*mx/5+my*my/2.8)-1)*1.8,pose[3]);
+    if(Math.abs(mx)<mix(5.4,2.8,pose[3])&&mouth<.48)result=trim;
+    if((x<3.5||x>28.5)&&Math.abs(yy-10.3)<.5)
+      result=blend(result,trim,pose[6]*.55);
+    const hx=(x-16)/6,hy=-(yy-7.8)/5,a=hx*hx+hy*hy-1;
+    return blend(result,a*a*a-hx*hx*hy*hy*hy<=0?ink:[0,0,0],pose[5]);
+  }
+  function tick(){
+    now=performance.now();
+    const dt=clamp((now-lastTick)/1000,0,.1);lastTick=now;
+    const mood=now<boopUntil?7:Math.max(0,names.indexOf(state.face));
+    const alpha=state.transitionMs===0?1:1-Math.exp(-dt*3000/state.transitionMs);
+    for(let i=0;i<7;i++)pose[i]=mix(pose[i],targets[Math.min(7,mood)][i],alpha);
+    if(state.autoLook){
+      attention-=dt*state.speed/100;
+      if(attention<=0){
+        attention=.7+Math.random()*3.2;
+        gazeTarget=[(Math.random()*2-1)*.7,(Math.random()*2-1)*.6];
+      }
+    }else gazeTarget=[state.lookX,state.lookY];
+    const spring=1-Math.exp(-dt*8*state.speed/100);
+    gaze[0]=mix(gaze[0],gazeTarget[0],spring);
+    gaze[1]=mix(gaze[1],gazeTarget[1],spring);
+    head=state.autoLook?Math.sin(now/900)*.15:0;
+    blinkAge=Math.min(1,blinkAge+dt*state.speed/100);
+    nextBlink-=dt*state.speed/100;
+    if(state.blink&&nextBlink<=0){blinkAge=0;nextBlink=2.8+Math.random()*4}
+    if(state.diagnostic!=='none'&&now>diagUntil)state.diagnostic='none';
+    if(state.textActive&&!state.blackout&&state.diagnostic==='none'&&now>=boopUntil){
+      textPosition-=dt*state.textSpeed;
+      if(textPosition<-state.message.length*6){
+        if(state.textRepeat)textPosition=width();
+        else state.textActive=false;
+      }
+    }
+  }
+  function effect(c,x,y){
+    const strength=Math.max(...c)/255;
+    if(state.shader===1&&strength>.005){
+      let hue=(x/32+y/32+now/2500)%1;
+      return [clamp(Math.abs(hue*6-3)-1),clamp(2-Math.abs(hue*6-2)),
+        clamp(2-Math.abs(hue*6-4))].map(v=>v*255*strength);
+    }
+    if(state.shader===2){
+      const noise=((x*1664525+y*1013904223+Math.floor(now/110)*69069)>>>0);
+      if(noise%157===0)return [255*strength,255*strength,255*strength];
+      if(noise%19===0)return blend(c,[c[2],c[0],c[1]],.75);
+    }
+    if(state.shader===3)return c.map(v=>v*(.75-.25*Math.sin(now/290+x*.38)));
+    return c;
+  }
+  function bandLevels(){
+    if(state.audioMode===0){bandValues.fill(0);return}
+    if(state.audioMode===4&&analyser){
+      analyser.getByteFrequencyData(microphoneBytes);
+      for(let b=0;b<16;b++){
+        const start=Math.max(1,Math.floor(Math.pow(microphoneBytes.length,b/16)));
+        const end=Math.max(start+1,Math.floor(Math.pow(microphoneBytes.length,(b+1)/16)));
+        let peak=0;
+        for(let i=start;i<end&&i<microphoneBytes.length;i++)peak=Math.max(peak,microphoneBytes[i]);
+        externalBands[b]=Math.floor(peak*100/255);
+      }
+      externalAt=now;
+    }
+    for(let b=0;b<16;b++){
+      let level=0;
+      if(state.audioMode===1)level=state.demoLevel*(16-b)/16;
+      else if(state.audioMode===4&&now-externalAt<500)level=externalBands[b];
+      else if(state.audioMode===2||state.audioMode===3)
+        level=(Math.sin(now/260+b*.9)+1)*16+(Math.sin(now/670-b*.5)+1)*18;
+      bandValues[b]=Math.max(level,bandValues[b]*.72);
+    }
+  }
+  function frame(){
+    tick();bandLevels();
+    const w=width(),n=count(),bytes=new Uint8Array(n*3);
+    const primary=rgb(state.color),accent=rgb(state.accent),samples=state.aaMode?3:1;
+    for(let y=0;y<height;y++)for(let x=0;x<w;x++){
+      const i=y*w+x;
+      let c=[0,0,0];
+      if(!state.blackout){
+        if(state.diagnostic!=='none'){
+          if(state.diagnostic==='corners'){
+            if(x===0&&y===0)c=[255,0,0];
+            if(x===w-1&&y===0)c=[0,255,0];
+            if(x===0&&y===height-1)c=[0,0,255];
+            if(x===w-1&&y===height-1)c=[255,255,255];
+          }else if(state.diagnostic==='chase'){
+            if(i===Math.floor(now/150)%n)c=[255,0,0];
+          }else if(state.diagnostic==='rgb'){
+            c=[[255,0,0],[0,255,0],[0,0,255]][Math.floor(now/750)%3];
+          }
+        }else if(now<boopUntil||!state.textActive&&state.face!=='custom'){
+          for(let sy=0;sy<samples;sy++)for(let sx=0;sx<samples;sx++){
+            let visorX=(x+(sx+.5)/samples)*(state.panels===1&&state.layout?16:32)/w+
+              (state.panels===1&&state.layout===2?16:0);
+            const p=sample(visorX,(y+(sy+.5)/samples)*16/height,primary,accent);
+            c=c.map((v,k)=>v+p[k]/(samples*samples));
+          }
+          if(state.aaMode&&Math.max(...c)/255<=state.aaThreshold/100)c=[0,0,0];
+          else if(state.aaMode===2){
+            const cov=Math.max(...c)/255;
+            if(cov)c=c.map(v=>v/cov);
+          }
+          c=effect(c,x,y);
+        }else if(state.textActive){
+          const coverage=textCoverage(x,y-Math.floor((height-7)/2));
+          c=blend(primary,state.multicolor?accent:primary,x/(w-1)).map(v=>v*coverage);
+          c=effect(c,x,y);
+        }else c=rgb(artwork[i]||'000000');
+        if(state.audioMode){
+          const bar=Math.ceil(bandValues[Math.floor(x*16/w)]*8/100);
+          if(y>=height-bar)c=y<height-4?[255,80,140]:[30,220,240];
+        }
+        if(now<openingUntil){
+          const progress=clamp(1-(openingUntil-now)/1300);
+          if(Math.abs(x+.5-w/2)>progress*w/2||Math.abs(y+.5-height/2)>progress*height/2)c=[0,0,0];
+        }
+      }
+      if(disabled.has(i))c=[0,0,0];
+      for(let channel=0;channel<3;channel++)bytes[i*3+channel]=clamp(Math.round(c[channel]),0,255);
+    }
+    return bytes;
+  }
+  const reply=(payload,code=200,binary=false)=>new Response(binary?payload:
+    typeof payload==='string'?payload:JSON.stringify(payload),{status:code,headers:{
+      'Content-Type':binary?'application/octet-stream':typeof payload==='string'?
+        'text/plain':'application/json','Cache-Control':'no-store'
+    }});
+  const failure=(message,code=400)=>reply(message,code);
+  async function simulatedFetch(input,options={}){
+    const path=typeof input==='string'?input:input.url;
+    if(!path.startsWith('/api/'))return originalFetch(input,options);
+    const route=path.slice(5),post=options.method==='POST';
+    let payload;
+    try{payload=post?JSON.parse(options.body):undefined}catch{return failure('Invalid JSON')}
+    switch(route){
+      case 'capabilities':return reply({width:width(),height,
+        driver:kind==='hub75'?'hub75 (browser preview)':'ws2812b (browser preview)',
+        panelWidth,maxPanels:2,sensorPin:-1,expressions:names,frameFormat:'rgb888',
+        audioBands:16,renderer:'procedural-2d'});
+      case 'state':
+        if(post){
+          if(!payload||Array.isArray(payload)||typeof payload!=='object')return failure('Invalid state');
+          if(payload.panels!==undefined&&![1,2].includes(payload.panels))return failure('Invalid panels');
+          if(payload.face!==undefined&&!names.includes(payload.face))return failure('Invalid face');
+          if(payload.audioMode!==undefined&&(payload.audioMode<0||payload.audioMode>4))return failure('Invalid audio mode');
+          const resized=payload.panels!==undefined&&payload.panels!==state.panels;
+          Object.assign(state,payload);
+          if(payload.face!==undefined){state.textActive=false;state.diagnostic='none';boopUntil=0}
+          if(resized){textPosition=width();artwork.length=count();disabled=new Set([...disabled].filter(i=>i<count()))}
+        }
+        return reply(stateCopy());
+      case 'status':return reply({ip:'browser simulation',fps:30,renderMs:0,
+        uptimeMs:Math.floor(now),freeHeap:0,clients:1,sensorActive:false,
+        audioLevel:Math.max(...bandValues)/100,phoneMicActive:!!microphone});
+      case 'network':
+        if(post){
+          if(payload?.forget)simulatedSsid='';
+          else if(typeof payload?.ssid==='string')simulatedSsid=payload.ssid;
+          else return failure('Invalid simulator network');
+        }
+        return reply({ssid:simulatedSsid,mode:simulatedSsid?'station':'hotspot',
+          ip:'browser simulation',hotspot:'simulator (no radio)',bluetooth:'simulated'});
+      case 'frame':return reply(frame(),200,true);
+      case 'custom':
+        if(post){
+          if(!Array.isArray(payload)||payload.length!==count()||
+            !payload.every(c=>typeof c==='string'&&/^[0-9a-f]{6}$/i.test(c)))
+            return failure('Expected one RGB color per pixel');
+          artwork=payload.slice();state.face='custom';state.textActive=false;
+        }
+        return reply(Array.from({length:count()},(_,i)=>artwork[i]||'000000'));
+      case 'disabled':
+        if(post){
+          if(!Array.isArray(payload)||!payload.every(i=>Number.isInteger(i)&&i>=0&&i<count()))
+            return failure('Invalid pixel indices');
+          disabled=new Set(payload);
+          persist();
+        }
+        return reply([...disabled]);
+      case 'save':persist();return reply('Saved in this browser');
+      case 'blink':blinkAge=0;return reply(stateCopy());
+      case 'boop':boopUntil=performance.now()+1500;return reply(stateCopy());
+      case 'startup':openingUntil=performance.now()+1300;return reply(stateCopy());
+      case 'diagnostics':
+        if(!['none','corners','chase','rgb'].includes(payload?.mode))return failure('Invalid diagnostic');
+        state.diagnostic=payload.mode;diagUntil=performance.now()+10000;
+        return reply(stateCopy());
+      case 'text':
+        if(typeof payload?.message==='string')state.message=payload.message;
+        if(payload?.speed!==undefined)state.textSpeed=payload.speed;
+        if(payload?.repeat!==undefined)state.textRepeat=payload.repeat;
+        state.textActive=payload?.active!==false;
+        if(state.textActive){textPosition=width();boopUntil=0;state.diagnostic='none'}
+        return reply(stateCopy());
+      case 'audio':
+        if(!Array.isArray(payload)||payload.length!==16||!payload.every(v=>
+          Number.isInteger(v)&&v>=0&&v<=100))return failure('Invalid audio bands');
+        externalBands=payload.slice();externalAt=performance.now();
+        return reply({ok:true});
+      default:return failure('No such simulated endpoint',404);
+    }
+  }
+  window.fetch=simulatedFetch;
+  window.muzzleSimulator={kind,get frame(){return frame()},get state(){return stateCopy()}};
+  document.addEventListener('DOMContentLoaded',()=>{
+    const panelOptions=document.getElementById('panels').options;
+    panelOptions[0].textContent=kind==='hub75'?'One 64×32 panel':'One 16×16 panel';
+    panelOptions[1].textContent=kind==='hub75'?'Two 64×32 panels (128×32)':'Two 16×16 panels (32×16)';
+    // Never encourage typing a real Wi-Fi password into a browser-only preview.
+    document.getElementById('networkPassword').disabled=true;
+    document.getElementById('networkPassword').placeholder='Unavailable in simulator';
+    document.getElementById('networkConnect').disabled=true;
+    document.getElementById('networkSsid').disabled=true;
+    document.getElementById('networkForget').disabled=true;
+    const section=document.querySelector('[data-panel="effects"]');
+    if(!section)return;
+    const hint=document.createElement('p');
+    hint.className='hint';
+    hint.textContent='Simulation: analog and Bluetooth sources use generated test bands, not hardware audio.';
+    section.append(hint);
+    if(!navigator.mediaDevices?.getUserMedia)return;
+    const button=document.createElement('button');
+    button.textContent='Use this computer’s microphone in simulator';
+    button.onclick=async()=>{
+      if(microphone){
+        microphone.getTracks().forEach(t=>t.stop());microphone=null;
+        audioContext?.close();audioContext=null;analyser=null;
+        button.textContent='Use this computer’s microphone in simulator';
+        return;
+      }
+      try{
+        microphone=await navigator.mediaDevices.getUserMedia({audio:true});
+        audioContext=new AudioContext();
+        analyser=audioContext.createAnalyser();analyser.fftSize=512;
+        audioContext.createMediaStreamSource(microphone).connect(analyser);
+        microphoneBytes=new Uint8Array(analyser.frequencyBinCount);
+        state.audioMode=4;
+        document.getElementById('audioMode').value='4';
+        button.textContent='Stop simulator microphone';
+      }catch(e){hint.textContent='Microphone unavailable: '+e.message}
+    };
+    section.append(button);
+  });
+})();

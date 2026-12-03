@@ -21,23 +21,23 @@ if not defined PIO_CMD (
   goto :failure
 )
 
-echo Building current ESP32 firmware...
-%PIO_CMD% run -e esp32dev
-if errorlevel 1 goto :failure
-
-echo Building current LittleFS image...
-%PIO_CMD% run -e esp32dev -t buildfs
-if errorlevel 1 goto :failure
-
-for %%F in (bootloader.bin partitions.bin firmware.bin littlefs.bin) do (
-  if not exist ".pio\build\esp32dev\%%F" (
-    echo Missing required installer image: %%F
-    goto :failure
+for %%E in (esp32dev esp32dev-hub75) do (
+  echo Building %%E firmware...
+  %PIO_CMD% run -e %%E
+  if errorlevel 1 goto :failure
+  echo Building %%E LittleFS image...
+  %PIO_CMD% run -e %%E -t buildfs
+  if errorlevel 1 goto :failure
+  for %%F in (bootloader.bin partitions.bin firmware.bin littlefs.bin) do (
+    if not exist ".pio\build\%%E\%%F" (
+      echo Missing required installer image: %%E\%%F
+      goto :failure
+    )
   )
 )
 
 echo.
-echo Images are ready for http://localhost:3000/Protogen/install.php
+echo WS2812B and experimental HUB75 images are ready for http://localhost:3000/Protogen/install.php
 echo The installer uses the partition layout in platformio.ini.
 popd
 pause
