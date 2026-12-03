@@ -70,10 +70,11 @@ The same dashboard/API and tools run in this profile; dimensions are 64×32 or 1
 
 ### Browser simulators (no panel required)
 
+- `http://localhost:3000/Protogen/` — local home page and navigation to both simulators and the installer.
 - `http://localhost:3000/Protogen/ws2812/` — one 16×16 or two 16×16 WS2812B matrices.
 - `http://localhost:3000/Protogen/hub75/` — one 64×32 or two 64×32 panels (128×32).
 
-Both reuse the actual tabbed dashboard and simulate its API locally: expressions, gaze, text, artwork import/export, mask, diagnostics, audio modes and save/reload in browser storage. The browser renderer approximates the firmware's visual behavior, **not** real timing or HUB75 scan mapping. Analog/Bluetooth audio use generated test bands. The optional computer mic button requires a secure context (localhost qualifies) and explicit permission; it does not send recordings to the ESP32. The Network tab is disabled to avoid requesting actual Wi‑Fi credentials. Nothing from a simulator is flashed. For a new checkout at `webroot/Protogen/protogen`, copy the three tiny PHP entrypoints in `web-root/` to `webroot/Protogen/`, preserving their `hub75/` and `ws2812/` subdirectories. This preserves the original installer and simulator URLs.
+Both reuse the actual tabbed dashboard and simulate its API locally: expressions, gaze, text, artwork import/export, mask, diagnostics, audio modes and save/reload in browser storage. The PHP pages share a navigation component in `site/nav.php`; the ESP32's own HTML dashboard does not require PHP. The browser renderer approximates the firmware's visual behavior, **not** real timing or HUB75 scan mapping. Analog/Bluetooth audio use generated test bands. The optional computer mic button requires a secure context (localhost qualifies) and explicit permission; it does not send recordings to the ESP32. The Network tab is disabled to avoid requesting actual Wi‑Fi credentials. Nothing from a simulator is flashed. For a new checkout at `webroot/Protogen/protogen`, copy the four tiny PHP entrypoints in `web-root/` to `webroot/Protogen/`, preserving their `hub75/` and `ws2812/` subdirectories. This preserves the home, installer and simulator URLs.
 
 ## Verification
 

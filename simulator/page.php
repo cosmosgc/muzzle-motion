@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../site/nav.php';
 
 function renderSimulator(string $kind): void
 {
@@ -17,9 +18,10 @@ function renderSimulator(string $kind): void
     $html = str_replace('<title>Muzzle Motion · Controller</title>',
         '<title>Muzzle Motion · ' . $title . ' Simulator</title>', $html);
     $html = str_replace('Offline ESP32 face controller', 'Offline browser simulator · ' . $title, $html);
+    $html = str_replace('</style>', '</style>' . siteNavStyle(), $html);
+    $html = str_replace('<header class="hero">', siteNav($kind) . '<header class="hero">', $html);
     $html = str_replace('<nav class="tabs"', '<p class="warning">Browser-only approximation; it does not connect to a physical ESP32 or prove HUB75 wiring, '
-        . 'refresh, scan mapping, power or Bluetooth operation. '
-        . '<a href="../' . ($kind === 'hub75' ? 'ws2812/' : 'hub75/') . '">Switch simulator</a>.</p><nav class="tabs"', $html);
+        . 'refresh, scan mapping, power or Bluetooth operation.</p><nav class="tabs"', $html);
     $html = str_replace('One 16×16 (current)', $kind === 'hub75' ? 'One 64×32 panel' : 'One 16×16 panel', $html);
     $html = str_replace('Two chained 16×16 (32×16)', $kind === 'hub75' ? 'Two chained 64×32 panels (128×32)' : 'Two chained 16×16 (32×16)', $html);
     $html = str_replace("Two-panel mode expects a second 16×16 WS2812B chained to the first panel's DOUT. Use separate adequate 5 V power and common ground. Cropping only applies with one panel.",

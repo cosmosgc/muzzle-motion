@@ -139,6 +139,7 @@ $ready = $missing === [];
 $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
 $requestHost = strtolower((string) (parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST) ?? ''));
 $secureContext = $https || in_array($requestHost, ['localhost', '127.0.0.1', '::1'], true);
+require_once __DIR__ . '/../site/nav.php';
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -160,8 +161,10 @@ $secureContext = $https || in_array($requestHost, ['localhost', '127.0.0.1', '::
     #status{min-height:1.6em;overflow-wrap:anywhere}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
     @media(max-width:520px){body{padding:14px}section{padding:15px}}
   </style>
+  <?= siteNavStyle() ?>
 </head>
 <body>
+  <?= siteNav('installer') ?>
   <h1>PROTOGEN / INSTALLER</h1>
   <small>Choose a display profile before flashing an ESP32 over USB</small>
   <p class="row"><a href="?target=ws2812">WS2812B 16×16 (one or two)</a> ·
