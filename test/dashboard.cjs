@@ -15,7 +15,7 @@ function element(attributes = '') {
   };
   const el = {
     value: attrs.value || '', width: Number(attrs.width)||0,height:Number(attrs.height)||0,
-    checked: false, dataset: {}, textContent: '', children: [],
+    checked: false, hidden:attrs.hidden!==undefined, dataset: {}, textContent: '', children: [],
     classList: { toggle(name, on){ if(on) classes.add(name); else classes.delete(name); } },
     getContext(){ return context; },
     setAttribute(){}, append(child){ this.children.push(child); },
@@ -30,7 +30,7 @@ function element(attributes = '') {
   all.push(el);
   return el;
 }
-for(const tag of html.matchAll(/<(?:input|button|canvas|div|p|span|small|output|select)\b([^>]*)>/g))element(tag[1]);
+for(const tag of html.matchAll(/<(?:input|button|canvas|div|p|span|small|output|select|section)\b([^>]*)>/g))element(tag[1]);
 const document = {
   hidden: false, activeElement: null,
   getElementById(id){ assert(elements.has(id), `Missing element ${id}`); return elements.get(id); },
@@ -48,8 +48,9 @@ const state = {
   panels:1,layout:0,aaMode:1,aaThreshold:0,shader:0,audioMode:0,demoLevel:0
 };
 let failMask = false, frameSize = 768;
+let network={ssid:'',mode:'hotspot',hotspot:'Protogen-ABCD',ip:'192.168.4.1',bluetooth:'off'};
 const sandbox = vm.createContext({
-  document, console, Uint8Array, AbortController,
+  document, console, Uint8Array, AbortController, TextEncoder,
   setTimeout(fn){ timers.push(fn); return timers.length; }, clearTimeout(){}, setInterval(){},
   fetch: async(url,options={})=>{
     const endpoint=url.split('/').pop(),body=options.body===undefined?undefined:JSON.parse(options.body);
@@ -62,6 +63,11 @@ const sandbox = vm.createContext({
       if(body)Object.assign(state,body);
       data={...state};
     }else if(endpoint==='status')data={ip:'192.168.4.1',uptimeMs:3000,freeHeap:150000,clients:1,sensorActive:false,fps:30,renderMs:3};
+    else if(endpoint==='network'){
+      if(body?.forget)network={...network,ssid:'',mode:'hotspot'};
+      else if(body)network={...network,ssid:body.ssid,mode:'connecting'};
+      data={...network};
+    }
     else if(endpoint==='custom')data=Array(256*state.panels).fill('ff0000');
     else if(endpoint==='disabled')data=body||[];
     else if(endpoint==='text'){
@@ -83,6 +89,16 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   await flush();
   assert.equal(run('ready'),true);
   assert.equal(el('faces').children.length,3);
+  assert.equal(document.querySelectorAll('[data-tab]').length,6);
+  document.querySelectorAll('[data-tab]').find(b=>b.dataset.tab==='network').onclick();
+  assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='network').hidden,false);
+  assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='face').hidden,true);
+  el('networkSsid').value='My LAN';el('networkPassword').value='secretPass';
+  el('networkConnect').onclick();await run('queue');
+  assert.deepEqual(calls.filter(c=>c.endpoint==='network'&&c.body).at(-1).body,{ssid:'My LAN',password:'secretPass'});
+  assert.equal(el('networkPassword').value,'');
+  el('networkForget').onclick();await run('queue');
+  assert.equal(calls.filter(c=>c.endpoint==='network'&&c.body).at(-1).body.forget,true);
   // Polling does not erase a typed text draft.
   el('message').value='MY DRAFT';
   await run('refresh()');
@@ -110,6 +126,8 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(state.aaMode,2);
   el('audioMode').value='1';el('audioMode').onchange();await run('queue');
   assert.equal(state.audioMode,1);
+  el('audioMode').value='3';el('audioMode').onchange();await run('queue');
+  assert.equal(state.audioMode,3);
   el('startup').onclick();await run('queue');
   assert(calls.some(c=>c.endpoint==='startup'));
 
@@ -133,5 +151,5 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(run('dimensions.width'),32);
   assert.equal(el('preview').width,512);
   assert.equal(run('pixels.length'),512);
-  console.log('PASS: dashboard initialization, text controls/validation, gaze/palettes/AA, authoritative preview, mask failure recovery');
+  console.log('PASS: tab navigation, network credentials/forget, audio controls, text, gaze, preview, mask recovery');
 })().catch(e=>{console.error(e);process.exitCode=1;});

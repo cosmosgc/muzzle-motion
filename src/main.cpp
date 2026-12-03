@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <esp_system.h>
+#include <BluetoothA2DPSink.h>
 #include "Display.h"
 #include "FaceSimulation.h"
 #include "FaceSimulation/Effects.h"
@@ -39,6 +40,12 @@ bool autoLook = true, multicolor = true, antialias = true, mirrorX = true;
 int panels = 1, layout = 0, aaMode = 1, aaThreshold = 0, shader = 0, audioMode = 0;
 int demoLevel = 0;
 float micBaseline = 2048, micLevel = 0, audioLevel = 0;
+BluetoothA2DPSink bluetoothAudio;
+volatile uint32_t bluetoothPeak = 0, bluetoothPacketAt = 0;
+bool bluetoothRunning = false;
+String stationSsid, stationPassword, apName, apPassword;
+bool apActive = false, stationTrying = false, networkPending = false, networkForgetPending = false;
+uint32_t stationStarted = 0, nextStationAttempt = 0, networkApplyAt = 0;
 uint32_t startupAt = 0;
 bool textActive = false, textRepeat = false;
 float lookX = 0, lookY = 0, textPosition = 16;
@@ -55,6 +62,89 @@ uint32_t sensorChanged = 0;
 const char* names[] = {"happy", "neutral", "angry", "sad", "sleepy", "surprised", "wink", "heart", "custom"};
 int width() { return display.width(); }
 int count() { return width() * H; }
+void receiveAudio(const uint8_t* data, uint32_t length) {
+  // A2DP decoding produces interleaved signed 16-bit PCM; inspect only.
+  uint32_t peak = 0;
+  for (uint32_t i = 0; i + 1 < length; i += 16) {
+    int16_t sample = (int16_t)(data[i] | (uint16_t(data[i + 1]) << 8));
+    uint32_t amplitude = sample == INT16_MIN ? 32768 : abs(sample);
+    if (amplitude > peak) peak = amplitude;
+  }
+  bluetoothPeak = peak;
+  bluetoothPacketAt = millis();
+}
+void syncBluetooth() {
+  if (audioMode == 3 && !bluetoothRunning) {
+    bluetoothAudio.set_stream_reader(receiveAudio, false);
+    bluetoothAudio.set_auto_reconnect(false);
+    bluetoothAudio.start("MuzzleMotion-Audio");
+    bluetoothRunning = true;
+  } else if (audioMode != 3 && bluetoothRunning) {
+    bluetoothAudio.end(false);
+    bluetoothRunning = false;
+    bluetoothPeak = 0;
+  }
+}
+void startHotspot() {
+  if (apActive) return;
+  WiFi.mode(stationSsid.length() ? WIFI_AP_STA : WIFI_AP);
+  apActive = WiFi.softAP(apName.c_str(), apPassword.c_str());
+  if (apActive)
+    Serial.printf("Recovery hotspot: %s  Password: %s  URL: http://%s/\n",
+                  apName.c_str(), apPassword.c_str(), WiFi.softAPIP().toString().c_str());
+  else Serial.println("Recovery hotspot failed to start");
+}
+void beginStation(uint32_t now) {
+  if (stationSsid.isEmpty()) return;
+  startHotspot(); // keep a recovery route during each connection attempt
+  WiFi.disconnect(false, false);
+  WiFi.begin(stationSsid.c_str(), stationPassword.c_str());
+  stationTrying = true;
+  stationStarted = now;
+  Serial.printf("Connecting to saved Wi-Fi: %s\n", stationSsid.c_str());
+}
+void manageNetwork(uint32_t now) {
+  if (networkForgetPending && now - networkApplyAt >= 600) {
+    networkForgetPending = false;
+    WiFi.disconnect(false, false);
+    WiFi.mode(WIFI_AP);
+    apActive = false;
+    startHotspot();
+  }
+  if (networkForgetPending) return; // let the HTTP response reach the old LAN first
+  if (networkPending && now - networkApplyAt >= 600) {
+    networkPending = false;
+    beginStation(now);
+  }
+  if (stationSsid.isEmpty()) {
+    if (!apActive) startHotspot();
+    return;
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    if (stationTrying || apActive) {
+      stationTrying = false;
+      if (apActive) {
+        WiFi.softAPdisconnect(true);
+        apActive = false;
+      }
+      WiFi.mode(WIFI_STA);
+      Serial.printf("Joined Wi-Fi: %s  URL: http://%s/\n",
+                    stationSsid.c_str(), WiFi.localIP().toString().c_str());
+    }
+  } else if (stationTrying && now - stationStarted >= 10000) {
+    stationTrying = false;
+    WiFi.disconnect(false, false);
+    nextStationAttempt = now + 30000;
+    startHotspot();
+    Serial.println("Wi-Fi connection timed out; recovery hotspot remains available");
+  } else if (!stationTrying && !networkPending) {
+    startHotspot();
+    if ((int32_t)(now - nextStationAttempt) >= 0) {
+      nextStationAttempt = now + 30000;
+      beginStation(now);
+    }
+  }
+}
 
 bool validFace(const String& s) { for (auto n : names) if (s == n) return true; return false; }
 bool hexColor(const String& s) {
@@ -161,10 +251,12 @@ void render(uint32_t now) {
   if (audioMode != 0) {
     // A demo slider never reads hardware; GPIO34 ADC1 is read only in analog mode.
     if (audioMode == 1) audioLevel = demoLevel / 100.0f;
-    else {
+    else if (audioMode == 2) {
       for (int i = 0; i < 32; ++i)
         audioLevel = facefx::audioEnvelope(analogRead(34), micBaseline, micLevel);
-    }
+    } else audioLevel = bluetoothRunning && bluetoothAudio.is_connected() &&
+                        now - bluetoothPacketAt < 500 ?
+                        facefx::clamp(bluetoothPeak / 16000.0f) : 0;
     for (int x = 0; x < w; ++x) {
       int bar = (int)(audioLevel * (2 + 5 * (0.45f + 0.55f *
                           fabsf(sinf(x * 0.42f + now * 0.003f)))));
@@ -204,6 +296,46 @@ void state() {
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
 void error(const char* msg) { server.send(400, "text/plain", msg); }
+bool body(JsonDocument& d, bool array, size_t limit);
+void networkGet() {
+  JsonDocument d;
+  d["ssid"] = stationSsid;
+  d["mode"] = networkPending || stationTrying ? "connecting" :
+              WiFi.status() == WL_CONNECTED ? "station" : "hotspot";
+  d["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() :
+            WiFi.softAPIP().toString();
+  d["hotspot"] = apActive ? apName : "";
+  d["bluetooth"] = bluetoothRunning ? bluetoothAudio.is_connected() ? "connected" : "pairing" : "off";
+  String out; serializeJson(d, out); server.send(200, "application/json", out);
+}
+void networkPost() {
+  JsonDocument d; if (!body(d, false, 1024)) return;
+  JsonObject obj = d.as<JsonObject>();
+  if (!obj["forget"].isUnbound()) {
+    if (!obj["forget"].is<bool>() || !d["forget"].as<bool>()) { error("Invalid forget option"); return; }
+    stationSsid = ""; stationPassword = "";
+    prefs.remove("wifiSsid"); prefs.remove("wifiPass");
+    stationTrying = networkPending = false;
+    networkForgetPending = true; networkApplyAt = millis();
+    networkGet(); return;
+  }
+  if (!obj["ssid"].is<const char*>() || !obj["password"].is<const char*>()) {
+    error("SSID and password are required"); return;
+  }
+  String ssid = d["ssid"].as<String>(), password = d["password"].as<String>();
+  if (ssid.length() < 1 || ssid.length() > 32 ||
+      !(password.isEmpty() || (password.length() >= 8 && password.length() <= 63)) ||
+      ssid.indexOf('\n') >= 0 || ssid.indexOf('\r') >= 0) {
+    error("Use a 1-32 byte SSID and an empty or 8-63 character password"); return;
+  }
+  if (prefs.putString("wifiSsid", ssid) == 0 ||
+      prefs.putString("wifiPass", password) != password.length()) {
+    server.send(500, "text/plain", "Could not save network credentials"); return;
+  }
+  stationSsid = ssid; stationPassword = password;
+  networkPending = true; networkForgetPending = false; networkApplyAt = millis();
+  networkGet();
+}
 bool body(JsonDocument& d, bool array = false, size_t limit = 1024) {
   if (server.arg("plain").length() > limit || deserializeJson(d, server.arg("plain")) ||
       (array ? !d.is<JsonArray>() : !d.is<JsonObject>())) { error("Invalid JSON"); return false; }
@@ -234,7 +366,7 @@ void update() {
       t < 0 || t > 2000 || nextPanels < 1 || nextPanels > 2 ||
       nextLayout < 0 || nextLayout > 2 || nextAA < 0 || nextAA > 2 ||
       nextThreshold < 0 || nextThreshold > 90 || nextShader < 0 || nextShader > 3 ||
-      nextAudio < 0 || nextAudio > 2 || nextDemo < 0 || nextDemo > 100 ||
+      nextAudio < 0 || nextAudio > 3 || nextDemo < 0 || nextDemo > 100 ||
       !isfinite(lx) || !isfinite(ly) || lx < -1 || lx > 1 || ly < -1 || ly > 1) {
     error("Invalid settings"); return;
   }
@@ -378,7 +510,9 @@ void status() {
   d["clients"] = WiFi.softAPgetStationNum();
   d["sensorActive"] = BOOP_PIN >= 0 && sensorLow;
   d["audioLevel"] = audioLevel;
-  d["ip"] = WiFi.softAPIP().toString();
+  d["bluetoothConnected"] = bluetoothRunning && bluetoothAudio.is_connected();
+  d["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() :
+            WiFi.softAPIP().toString();
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
 void diagnostics() {
@@ -459,12 +593,19 @@ void setup() {
     password = generated;
     prefs.putString("ap-pass", password);
   }
-  WiFi.mode(WIFI_AP);
-  String ssid = String("Protogen-") + WiFi.softAPmacAddress().substring(9);
-  ssid.replace(":", "");
-  if (!WiFi.softAP(ssid.c_str(), password.c_str())) Serial.println("AP start failed");
-  Serial.printf("Wi-Fi: %s  Password: %s  URL: http://%s/\n",
-                ssid.c_str(), password.c_str(), WiFi.softAPIP().toString().c_str());
+  apPassword = password;
+  WiFi.mode(WIFI_AP_STA);
+  apName = String("Protogen-") + WiFi.softAPmacAddress().substring(9);
+  apName.replace(":", "");
+  stationSsid = prefs.getString("wifiSsid", "");
+  stationPassword = prefs.getString("wifiPass", "");
+  if (stationSsid.length() > 32 || (stationPassword.length() != 0 &&
+      (stationPassword.length() < 8 || stationPassword.length() > 63))) {
+    stationSsid = ""; stationPassword = "";
+  }
+  startHotspot();
+  if (stationSsid.length()) beginStation(millis());
+  else WiFi.mode(WIFI_AP);
   simulation.seed(esp_random());
   simulationAt = millis();
   startupAt = simulationAt;
@@ -483,6 +624,8 @@ void setup() {
   server.on("/api/disabled", HTTP_POST, disabledPost);
   server.on("/api/capabilities", HTTP_GET, capabilities);
   server.on("/api/status", HTTP_GET, status);
+  server.on("/api/network", HTTP_GET, networkGet);
+  server.on("/api/network", HTTP_POST, networkPost);
   server.on("/api/diagnostics", HTTP_POST, diagnostics);
   server.on("/api/boop", HTTP_POST, testBoop);
   server.on("/api/startup", HTTP_POST, []() { startupAt = millis(); dirty = true; state(); });
@@ -490,11 +633,14 @@ void setup() {
   server.on("/api/blink", HTTP_POST, []() { simulation.blinkNow(); dirty = true; state(); });
   server.on("/api/frame", HTTP_GET, frameGet);
   server.begin();
+  syncBluetooth();
 }
 
 void loop() {
   server.handleClient();
   uint32_t now = millis();
+  manageNetwork(now);
+  if ((audioMode == 3) != bluetoothRunning) syncBluetooth();
   readSensor(now);
   if (reacting && now - reactionStart >= REACTION_MS) { reacting = false; dirty = true; }
   if (diagnostic != "none" && now - diagnosticStart >= 10000) {

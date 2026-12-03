@@ -2,18 +2,29 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Protogen Controller</title>
+<title>Muzzle Motion · Controller</title>
 <style>
-:root{color-scheme:dark;font:16px system-ui;background:#0e141d;color:#e9f5ff}
-body{max-width:720px;margin:auto;padding:18px}
-h1{color:#67e8f9;margin-bottom:4px}
-h2{margin:4px 0 16px}
-section{background:#1a2330;border:1px solid #2b3d50;border-radius:14px;padding:18px;margin:16px 0}
+:root{color-scheme:dark;font:16px system-ui;background:#080d17;color:#e9f5ff}
+body{max-width:840px;margin:auto;padding:clamp(12px,3vw,28px)}
+h1{color:#67e8f9;margin:0 0 4px;letter-spacing:.06em}
+h2{margin:4px 0 16px;color:#b8f5fc}
+section{background:linear-gradient(145deg,#1a2938,#141e2c);border:1px solid #345065;border-radius:18px;padding:clamp(14px,3vw,22px);margin:16px 0;box-shadow:0 10px 25px #0003}
+section[hidden]{display:none!important}
 button,input,select{font:inherit}
 button{background:#304256;color:white;border:0;border-radius:8px;padding:12px;cursor:pointer}
 button:hover,button:focus-visible{outline:2px solid #67e8f9}
 button.active{background:#087e91}
 button:disabled{opacity:.5;cursor:wait}
+select,input[type=text],input[type=password]{max-width:100%;background:#111d2b;border:1px solid #547084;border-radius:8px;color:#effaff;padding:8px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:12px 2px 6px;position:sticky;top:0;background:#080d17ee;z-index:2}
+.tabs button{white-space:nowrap;flex:1;min-width:95px}
+.tabs button[aria-selected=true]{background:#087e91;box-shadow:inset 0 -3px #67e8f9}
+.eyebrow{text-transform:uppercase;letter-spacing:.16em;color:#9ab2c5;font-size:.75rem}
+.hero{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hint{line-height:1.5}
+.field{flex-wrap:wrap}
+.field input{flex:1;min-width:160px}
+.warning{border-left:3px solid #fbbf24;padding:10px 12px;background:#3b2b1a;border-radius:6px}
 .buttons{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
 label{display:flex;align-items:center;justify-content:space-between;margin:15px 0;gap:10px}
 input[type=range]{width:50%}
@@ -36,8 +47,15 @@ input[type=text]{min-width:0;width:65%;padding:8px}
 .palette{display:flex;flex-wrap:wrap;gap:8px}
 #previewStatus{display:block;text-align:center;margin:8px}
 </style>
-<h1>PROTOGEN / 01</h1>
-<small>Offline face controller · <span id="hardware">Connecting…</span></small>
+<header class="hero"><div><span class="eyebrow">Offline ESP32 face controller</span><h1>MUZZLE MOTION</h1><small id="hardware">Connecting…</small></div><span id="connection" class="pill">Connecting</span></header>
+<nav class="tabs" role="tablist" aria-label="Controller sections">
+  <button data-tab="face" role="tab" aria-selected="true">Face</button>
+  <button data-tab="effects" role="tab" aria-selected="false">Effects</button>
+  <button data-tab="text" role="tab" aria-selected="false">Text</button>
+  <button data-tab="art" role="tab" aria-selected="false">Artwork</button>
+  <button data-tab="network" role="tab" aria-selected="false">Network</button>
+  <button data-tab="tools" role="tab" aria-selected="false">Tools</button>
+</nav>
 <section>
   <h2>Live face</h2>
   <canvas id="preview" width="256" height="256" aria-label="Live ESP32 pixel output; tap to mask pixels in selection mode"></canvas>
@@ -48,6 +66,9 @@ input[type=text]{min-width:0;width:65%;padding:8px}
     <p id="maskInstructions">To mask a faulty LED: 1) Start selection. 2) Tap that LED’s position in the face above. 3) Stop selection when finished. A yellow X marks a masked pixel.</p>
     <p class="hint" id="maskStatus">Bad-pixel mask: loading…</p>
   </div>
+</section>
+<section data-panel="face" role="tabpanel">
+  <h2>Expression &amp; motion</h2>
   <div class="buttons" id="faces"></div>
   <label>Eye / primary color <input id="color" type="color" value="#22d3ee"></label>
   <label>Mouth / accent color <input id="accent" type="color" value="#f472b6"></label>
@@ -65,17 +86,9 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <label>Brightness <output id="brightLabel">20%</output><input id="brightness" type="range" min="0" max="100" value="20"></label>
   <label>Motion speed <output id="speedLabel">1.00×</output><input id="speed" type="range" min="25" max="300" step="25" value="100"></label>
   <label>Mood transition <output id="transitionLabel">650 ms</output><input id="transitionMs" type="range" min="0" max="2000" step="50" value="650"></label>
-  <label>Smooth pixel edges (anti-aliasing) <input type="checkbox" id="antialias"></label>
-  <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
-  <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
-  <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
-  <label>Audio bars <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option></select></label>
-  <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
-  <p class="hint">Analog mode is off by default. Only connect a 3.3 V-safe, biased analog microphone output to GPIO34 (ADC1), with common ground; never connect raw microphone or 5 V output. Demo mode uses the slider, not the microphone.</p>
-  <button id="startup">Replay startup reveal</button>
   <label>Automatic blink <input type="checkbox" id="blink"></label>
   <label>Autonomous eye movement <input type="checkbox" id="autoLook"></label>
-  <p class="hint">Eyes choose fresh points of interest and settle naturally. Mood changes reshape the visor and mouth. Soft AA uses dim edge pixels; Hard threshold makes crisp edges. Pixel effects color the face/text, not custom art or diagnostics.</p>
+  <p class="hint">Eyes choose fresh points of interest and settle naturally. Mood changes reshape the visor and mouth.</p>
   <div class="gaze" aria-label="Manual gaze direction">
     <button data-x="-1" data-y="-1" aria-label="Look up left">↖</button>
     <button data-x="0" data-y="-1" aria-label="Look up">↑</button>
@@ -93,7 +106,19 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <label>Blackout <input type="checkbox" id="blackout"></label>
   <button id="save">Save startup settings</button>
 </section>
-<section>
+<section data-panel="effects" role="tabpanel" hidden>
+  <h2>Pixel effects &amp; audio</h2>
+  <label>Smooth pixel edges (anti-aliasing) <input type="checkbox" id="antialias"></label>
+  <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
+  <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
+  <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
+  <label>Audio bars <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option></select></label>
+  <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
+  <p class="hint">Analog mode needs a biased, 3.3 V-safe microphone output on GPIO34 (ADC1). Never connect raw microphones or 5 V signals directly.</p>
+  <p class="warning">Bluetooth music: pair your phone to <strong>MuzzleMotion-Audio</strong> while this mode is on. This receives music for visualization but does not play it. Your phone may stop using its own speaker unless its OS supports dual audio output.</p>
+  <button id="startup">Replay startup reveal</button>
+</section>
+<section data-panel="text" role="tabpanel" hidden>
   <h2>Scrolling text</h2>
   <label>Message <input id="message" type="text" maxlength="96" value="HELLO!" autocomplete="off"></label>
   <label>Scroll speed <output id="textSpeedLabel">12 px/s</output><input id="textSpeed" type="range" min="2" max="40" value="12"></label>
@@ -102,7 +127,7 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <p class="hint">Scrolls once, then returns to your mood unless Repeat is enabled. Uses the selected colors. Up to 96 ASCII characters; lowercase appears uppercase, unsupported symbols appear as ?.</p>
   <p id="textStatus" role="status">Text is stopped.</p>
 </section>
-<section>
+<section data-panel="tools" role="tabpanel" hidden>
   <h2>Tools</h2>
   <p class="hint" id="sensorInfo">Sensor: loading…</p>
   <div class="buttons">
@@ -115,7 +140,7 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <p class="hint">Tests stop automatically after 10 seconds. Avoid RGB test on an undersized power supply.</p>
   <p id="deviceInfo" class="hint">Loading device status…</p>
 </section>
-<section>
+<section data-panel="art" role="tabpanel" hidden>
   <h2>Pixel editor</h2>
   <canvas id="canvas" width="256" height="256" aria-label="16 by 16 pixel drawing canvas"></canvas>
   <label>Brush <input id="brush" type="color" value="#22d3ee"></label>
@@ -125,6 +150,15 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   </div>
   <label>Import image <input id="import" type="file" accept="image/*"></label>
   <button id="export">Export JSON</button>
+</section>
+<section data-panel="network" role="tabpanel" hidden>
+  <h2>Network</h2>
+  <p id="networkInfo" role="status">Loading network status…</p>
+  <p class="hint">Enter your home network to serve this controller on your LAN. The ESP32 stops its hotspot after connecting. If the network fails or drops, it restores the password-protected recovery hotspot. Watch serial at 115200 for the new IP.</p>
+  <label class="field">Network SSID <input id="networkSsid" type="text" maxlength="32" autocomplete="off"></label>
+  <label class="field">Network password <input id="networkPassword" type="password" maxlength="63" autocomplete="new-password" placeholder="Leave blank for open network"></label>
+  <div class="buttons"><button id="networkConnect">Save &amp; connect</button><button id="networkForget">Forget network</button></div>
+  <p class="warning">Anyone on the same LAN who knows the device IP can control this unencrypted HTTP interface. Use a trusted private network; do not port-forward it. Wi‑Fi credentials stay in ESP32 NVS and are never returned by the API.</p>
 </section>
 <p id="status" role="status">Connecting…</p>
 <script>
@@ -143,6 +177,15 @@ async function api(path,body){
   }finally{clearTimeout(timer)}
 }
 function status(s){$('status').textContent=s}
+function setTab(name){
+  document.querySelectorAll('[data-tab]').forEach(button=>{
+    const selected=button.dataset.tab===name;
+    button.setAttribute('aria-selected',String(selected));
+    button.classList.toggle('active',selected);
+  });
+  document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==name);
+}
+document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>setTab(button.dataset.tab));
 function apply(s){
   state=s;
   for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel'])
@@ -171,9 +214,12 @@ function action(fn){queue=queue.catch(()=>{}).then(fn).catch(e=>status(e.message
 function update(p){action(async()=>{apply(await api('state',p));status('Connected')})}
 async function refresh(){
   return action(async()=>{
-    const [s,info]=await Promise.all([api('state'),api('status')]);
+    const [s,info,net]=await Promise.all([api('state'),api('status'),api('network')]);
     apply(s);
     $('deviceInfo').textContent=`IP ${info.ip} · ${Number(info.fps).toFixed(1)} FPS · Render ${Number(info.renderMs).toFixed(1)} ms · Uptime ${Math.floor(info.uptimeMs/1000)}s · Free heap ${Math.round(info.freeHeap/1024)} KiB · Clients ${info.clients} · Sensor ${info.sensorActive?'triggered':'idle'}`;
+    $('networkInfo').textContent=`${net.mode==='station'?'Connected to '+net.ssid:net.mode==='connecting'?'Joining '+net.ssid:'Recovery hotspot '+net.hotspot} · IP ${net.ip} · Bluetooth ${net.bluetooth}`;
+    $('connection').textContent=net.mode==='station'?'LAN online':net.mode==='connecting'?'Joining Wi-Fi':'Hotspot';
+    if(document.activeElement!==$('networkSsid'))$('networkSsid').value=net.ssid;
     status('Connected');
   });
 }
@@ -263,6 +309,22 @@ $('panels').onchange=()=>action(async()=>{
   ready=false;maskMode=false;lastPixel='';
 }).then(()=>init());
 $('startup').onclick=()=>action(async()=>{apply(await api('startup',{}));status('Startup reveal replayed')});
+$('networkConnect').onclick=()=>{
+  const ssid=$('networkSsid').value.trim(),password=$('networkPassword').value;
+  if(!ssid||new TextEncoder().encode(ssid).length>32||!(password===''||password.length>=8&&password.length<=63)){
+    status('SSID must be 1–32 bytes; password must be empty or 8–63 characters.');return;
+  }
+  action(async()=>{
+    await api('network',{ssid,password});
+    $('networkPassword').value='';
+    status('Joining Wi-Fi. This page may disconnect; reopen at the new IP printed on serial. The hotspot returns if joining fails.');
+  });
+};
+$('networkForget').onclick=()=>action(async()=>{
+  await api('network',{forget:true});
+  $('networkPassword').value='';
+  status('Network forgotten. Reconnect to the recovery hotspot if this page disconnects.');
+});
 for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).onchange=()=>update({[k]:$(k).checked});
 for(const k of ['color','accent'])$(k).onchange=()=>update({[k]:$(k).value.slice(1)});
 document.querySelectorAll('[data-primary]').forEach(b=>b.onclick=()=>update({
