@@ -6,6 +6,7 @@
 #include "../include/TextScroller.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <vector>
 
@@ -47,8 +48,30 @@ int main(int argc, char** argv) {
   assert(distance(intermediate,angry)>100);
   settle(s,Neutral);
   settle(s,Neutral,1,-1);
-  assert(distance(neutral,frame(s))>1000); // manual gaze actually moves pupils
+  assert(distance(neutral,frame(s))>1000); // manual gaze moves the entire visor shape
   settle(s,Neutral);
+  // A filled visor must have no central pupil cutout or white catchlight.
+  for (int center : {78,242}) {
+    Color solid=s.pixel(center,45,320,160,primary,accent,true,false);
+    assert(solid.r+solid.g+solid.b>250);
+  }
+  for (int y=20;y<90;++y) for (int x=0;x<320;++x) {
+    Color c=s.pixel(x,y,320,160,primary,accent,true,false);
+    assert(c.g<=primary.g+0.01f && c.b<=primary.b+0.01f);
+  }
+  // The jaw has several real stepped changes, not one smooth human smile.
+  int last=-1,steps=0;
+  for (int x=6;x<=26;x+=2) {
+    int first=-1;
+    for (int y=100;y<155;++y) {
+      Color c=s.pixel(x*10+5,y,320,160,primary,accent,true,false);
+      if (c.r+c.g+c.b>250) { first=y; break; }
+    }
+    assert(first>=0);
+    if (last>=0 && abs(first-last)>=7) ++steps;
+    last=first;
+  }
+  assert(steps>=3);
   float openEnergy=eyeEnergy(s);
   s.blinkNow();
   s.update(0.075f,Neutral,1,false,false,0,0,0);
@@ -117,13 +140,17 @@ int main(int argc, char** argv) {
   // Optional PPM contact sheet to visually inspect the exact native renderer.
   if(argc>1) {
     FILE* file=fopen(argv[1],"wb");assert(file);
-    const int scale=12,width=16*8*scale,height=16*scale;
+    const int scale=12,width=32*8*scale,height=16*scale;
     fprintf(file,"P6\n%d %d\n255\n",width,height);
     std::vector<Color> gallery;
-    for(int mood=0;mood<8;++mood) { Simulation model;settle(model,(Mood)mood);auto f=frame(model);gallery.insert(gallery.end(),f.begin(),f.end()); }
+    for(int mood=0;mood<8;++mood) {
+      Simulation model;settle(model,(Mood)mood);
+      for(int y=0;y<16;++y) for(int x=0;x<32;++x)
+        gallery.push_back(model.pixel(x,y,32,16,primary,accent,true,true));
+    }
     for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
-      int mood=x/(16*scale);
-      Color c=gallery[mood*256+(y/scale)*16+(x/scale)%16];
+      int mood=x/(32*scale);
+      Color c=gallery[mood*512+(y/scale)*32+(x/scale)%32];
       unsigned char rgb[3]={(unsigned char)c.r,(unsigned char)c.g,(unsigned char)c.b};
       fwrite(rgb,1,3,file);
     }

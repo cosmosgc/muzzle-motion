@@ -66,6 +66,17 @@ async function check(kind, panelWidth, height) {
   assert.equal((await post('save', {})).status, 200);
   assert(store.has('muzzle-motion-simulator-' + kind));
   assert.equal((await get('network')).ip, 'browser simulation');
+  if (kind === 'ws2812') {
+    time += 2000; // finish startup reveal
+    await post('state', {face:'neutral',panels:2,shader:0,audioMode:0,
+      transitionMs:0,autoLook:false,blink:false});
+    const face = new Uint8Array(await frame());
+    for (const x of [8,23]) {
+      const i = (5 * 32 + x) * 3;
+      assert(face[i]+face[i+1]+face[i+2]>250, 'visor eyes have no pupil cutouts');
+      assert(face[i+1]<=211 && face[i+2]<=238, 'no white eye catchlight');
+    }
+  }
   for(const route of ['blink','boop','startup'])
     assert.equal((await post(route, {})).status, 200);
 }

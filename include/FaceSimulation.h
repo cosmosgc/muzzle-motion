@@ -44,42 +44,44 @@ class Simulation {
     Color result;
     float yy = y - head;
     float shut = closure();
+    // Each eye is a single swept visor wedge. Gaze moves and shears the whole
+    // silhouette instead of moving a pupil inside a human-looking eyeball.
     for (int eye = 0; eye < 2; ++eye) {
       float cx = eye ? 24.2f : 7.8f;
-      float dx = x - cx - gazeX * 0.5f, dy = yy - 5.3f - gazeY * 0.25f;
+      float dx = x - cx - gazeX * 0.65f;
+      float outward = eye ? dx : -dx;
       float open = pose[Openness] * (1 - shut) * (eye ? 1 - pose[RightWink] : 1);
-      float ry = 0.22f + 2.15f * open;
-      float outer = eye ? dx : -dx; // pointy outer visor corners, thick inner brow
-      float top = -ry + fmaxf(0, outer) * 0.18f - pose[Tilt] * (eye ? -dx : dx) * 0.23f;
-      float bottom = ry - fmaxf(0, outer) * 0.35f;
-      bool inside = fabsf(dx) < 4.7f && dy > top && dy < bottom &&
-                    fabsf(dx) / 4.7f + fmaxf(0, -dy) / (ry * 2.5f) < 1.32f;
-      // Smile lifts the inner lower eyelid without replacing the visor silhouette.
-      float lowerLid = 0.8f + dx * dx * 0.12f;
-      if (open > 0.3f && pose[Smile] > 0)
-        inside = inside && dy < mix(3.4f, lowerLid, pose[Smile] * 0.65f);
-      if (inside) {
-        result = ink;
-        float px = dx - gazeX * 1.45f, py = dy - gazeY * 0.75f;
-        if (open > 0.22f && px*px / 0.85f + py*py / 1.5f < 1)
-          result = mix(Color(), trim, 0.04f);
-        if (open > 0.45f && (px+0.4f)*(px+0.4f)+(py+0.6f)*(py+0.6f) < 0.16f)
-          result = mix(ink, Color(255,255,255), 0.65f);
-      }
+      float top = 3.5f + fmaxf(0, -outward) * 0.24f -
+                  fmaxf(0, outward) * (0.09f + 0.06f * pose[Smile]) +
+                  pose[Tilt] * (-outward) * 0.18f +
+                  gazeX * dx * 0.16f + gazeY * 0.35f;
+      float taper = clamp((5.8f - outward) / 9.5f, 0.17f, 1);
+      float thickness = 0.22f + 2.6f * open * taper;
+      if (fabsf(dx) < 5.45f && yy >= top && yy < top + thickness)
+        result = multicolor ? mix(accent, primary, clamp((outward + 4.8f) / 10.0f)) : primary;
     }
-    // Central muzzle bridge and grinning jaw: thin pixel-like teeth on a curved lip.
-    // A tiny bridge chevron follows the center detail in the supplied visor reference.
-    if (fabsf(x - 16) < 0.65f && fabsf(yy - 2.2f) < 0.5f)
-      result = trim;
-    float mx = x - 16, my = yy - 13.4f;
-    float curve = pose[Smile] * (1 - mx*mx / 27);
-    float smileDistance = fabsf(my - curve);
-    float ringDistance = fabsf(sqrtf(mx*mx / 5.0f + my*my / 2.8f) - 1) * 1.8f;
-    float mouthDistance = mix(smileDistance, ringDistance, pose[MouthOpen]);
-    if (fabsf(mx) < mix(5.4f, 2.8f, pose[MouthOpen]) && mouthDistance < 0.48f)
-      result = trim;
+    // Long stepped LED jaw with alternating notches and short fangs.
+    // Openness separates a second angular edge instead of making round lips.
+    float mx = x - 16, span = 11.3f - pose[MouthOpen] * 1.7f;
+    if (fabsf(mx) < span) {
+      float corner = fabsf(mx) / span;
+      float jaw = 12.6f - pose[Smile] * (corner - 0.25f) * 1.35f -
+                  gazeX * mx * 0.055f;
+      int step = (int)floorf((x - 4.0f) / 2.3f);
+      float notch = step % 3 == 0 ? 0.85f : step % 3 == 2 ? -0.65f : 0;
+      float edge = jaw + notch;
+      float gap = pose[MouthOpen] * (1.4f + 1.4f * (1 - corner));
+      bool lip = fabsf(yy - edge) < 0.68f;
+      bool fang = step % 3 == 1 && pose[MouthOpen] < 0.65f &&
+                  fabsf(yy - edge - 1.1f) < 0.52f;
+      bool lower = gap > 0.4f && corner < 0.86f &&
+                   fabsf(yy - edge - gap) < 0.55f;
+      if (lip || fang || lower)
+        result = multicolor ? mix(primary, accent, clamp((x - 4.0f) / 24.0f)) : primary;
+    }
     float cheek = pose[Cheeks];
-    if ((x < 3.5f || x > 28.5f) && fabsf(yy - 10.3f) < 0.5f)
+    if ((x < 3.5f || x > 28.5f) &&
+        fabsf(yy - (10.1f - (x < 16 ? x - 2.5f : 29.5f - x) * 0.6f)) < 0.55f)
       result = mix(result, trim, cheek * 0.55f);
     // Continuous heart silhouette, blended into/out of the face for boops and heart mood.
     float hx = (x - 16) / 6.0f, hy = -(yy - 7.8f) / 5.0f;

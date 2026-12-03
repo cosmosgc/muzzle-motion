@@ -80,29 +80,31 @@
     let result=[0,0,0], yy=y-head,shut=blinkAge<.075?clamp(blinkAge/.075):
       clamp(1-(blinkAge-.075)/.16);
     for(let eye=0;eye<2;eye++){
-      const cx=eye?24.2:7.8,dx=x-cx-gaze[0]*.5,dy=yy-5.3-gaze[1]*.25;
-      const open=pose[0]*(1-shut)*(eye?1-pose[4]:1),ry=.22+2.15*open;
-      const outer=eye?dx:-dx;
-      const top=-ry+Math.max(0,outer)*.18-pose[2]*(eye?-dx:dx)*.23;
-      const bottom=ry-Math.max(0,outer)*.35;
-      let inside=Math.abs(dx)<4.7&&dy>top&&dy<bottom&&
-        Math.abs(dx)/4.7+Math.max(0,-dy)/(ry*2.5)<1.32;
-      if(open>.3&&pose[1]>0)
-        inside=inside&&dy<mix(3.4,.8+dx*dx*.12,pose[1]*.65);
-      if(inside){
-        result=ink;
-        const px=dx-gaze[0]*1.45,py=dy-gaze[1]*.75;
-        if(open>.22&&px*px/.85+py*py/1.5<1)result=trim.map(v=>v*.04);
-        if(open>.45&&(px+.4)**2+(py+.6)**2<.16)
-          result=blend(ink,[255,255,255],.65);
-      }
+      const cx=eye?24.2:7.8,dx=x-cx-gaze[0]*.65,outward=eye?dx:-dx;
+      const open=pose[0]*(1-shut)*(eye?1-pose[4]:1);
+      const top=3.5+Math.max(0,-outward)*.24-
+        Math.max(0,outward)*(.09+.06*pose[1])+
+        pose[2]*(-outward)*.18+gaze[0]*dx*.16+gaze[1]*.35;
+      const taper=clamp((5.8-outward)/9.5,.17,1);
+      const thickness=.22+2.6*open*taper;
+      if(Math.abs(dx)<5.45&&yy>=top&&yy<top+thickness)
+        result=state.multicolor?blend(accent,primary,clamp((outward+4.8)/10)):primary;
     }
-    if(Math.abs(x-16)<.65&&Math.abs(yy-2.2)<.5)result=trim;
-    const mx=x-16,my=yy-13.4,curve=pose[1]*(1-mx*mx/27);
-    const mouth=mix(Math.abs(my-curve),
-      Math.abs(Math.sqrt(mx*mx/5+my*my/2.8)-1)*1.8,pose[3]);
-    if(Math.abs(mx)<mix(5.4,2.8,pose[3])&&mouth<.48)result=trim;
-    if((x<3.5||x>28.5)&&Math.abs(yy-10.3)<.5)
+    const mx=x-16,span=11.3-pose[3]*1.7;
+    if(Math.abs(mx)<span){
+      const corner=Math.abs(mx)/span;
+      const jaw=12.6-pose[1]*(corner-.25)*1.35-gaze[0]*mx*.055;
+      const step=Math.floor((x-4)/2.3);
+      const notch=step%3===0?.85:step%3===2?-.65:0;
+      const edge=jaw+notch,gap=pose[3]*(1.4+1.4*(1-corner));
+      const lip=Math.abs(yy-edge)<.68;
+      const fang=step%3===1&&pose[3]<.65&&Math.abs(yy-edge-1.1)<.52;
+      const lower=gap>.4&&corner<.86&&Math.abs(yy-edge-gap)<.55;
+      if(lip||fang||lower)
+        result=state.multicolor?blend(primary,accent,clamp((x-4)/24)):primary;
+    }
+    if((x<3.5||x>28.5)&&
+       Math.abs(yy-(10.1-(x<16?x-2.5:29.5-x)*.6))<.55)
       result=blend(result,trim,pose[6]*.55);
     const hx=(x-16)/6,hy=-(yy-7.8)/5,a=hx*hx+hy*hy-1;
     return blend(result,a*a*a-hx*hx*hy*hy*hy<=0?ink:[0,0,0],pose[5]);
