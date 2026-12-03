@@ -7,6 +7,7 @@
 #include <esp_system.h>
 #include <BluetoothA2DPSink.h>
 #include "Display.h"
+#include "AudioSpectrum.h"
 #include "FaceSimulation.h"
 #include "FaceSimulation/Effects.h"
 #include "TextScroller.h"
@@ -39,9 +40,14 @@ int transitionMs = 650, textSpeed = 12;
 bool autoLook = true, multicolor = true, antialias = true, mirrorX = true;
 int panels = 1, layout = 0, aaMode = 1, aaThreshold = 0, shader = 0, audioMode = 0;
 int demoLevel = 0;
-float micBaseline = 2048, micLevel = 0, audioLevel = 0;
+float micBaseline = 2048, audioLevel = 0;
 BluetoothA2DPSink bluetoothAudio;
-volatile uint32_t bluetoothPeak = 0, bluetoothPacketAt = 0;
+portMUX_TYPE bluetoothMux = portMUX_INITIALIZER_UNLOCKED;
+int16_t bluetoothSamples[audiofx::Samples] = {};
+uint16_t bluetoothWrite = 0;
+volatile uint32_t bluetoothPacketAt = 0;
+uint8_t currentBands[audiofx::Bands] = {}, phoneBands[audiofx::Bands] = {};
+uint32_t phonePacketAt = 0;
 bool bluetoothRunning = false;
 String stationSsid, stationPassword, apName, apPassword;
 bool apActive = false, stationTrying = false, networkPending = false, networkForgetPending = false;
@@ -63,15 +69,14 @@ const char* names[] = {"happy", "neutral", "angry", "sad", "sleepy", "surprised"
 int width() { return display.width(); }
 int count() { return width() * H; }
 void receiveAudio(const uint8_t* data, uint32_t length) {
-  // A2DP decoding produces interleaved signed 16-bit PCM; inspect only.
-  uint32_t peak = 0;
+  // Stereo PCM at ~44.1 kHz: use every fourth left-channel frame (~11 kHz).
+  portENTER_CRITICAL(&bluetoothMux);
   for (uint32_t i = 0; i + 1 < length; i += 16) {
     int16_t sample = (int16_t)(data[i] | (uint16_t(data[i + 1]) << 8));
-    uint32_t amplitude = sample == INT16_MIN ? 32768 : abs(sample);
-    if (amplitude > peak) peak = amplitude;
+    bluetoothSamples[bluetoothWrite++ % audiofx::Samples] = sample;
   }
-  bluetoothPeak = peak;
   bluetoothPacketAt = millis();
+  portEXIT_CRITICAL(&bluetoothMux);
 }
 void syncBluetooth() {
   if (audioMode == 3 && !bluetoothRunning) {
@@ -82,7 +87,7 @@ void syncBluetooth() {
   } else if (audioMode != 3 && bluetoothRunning) {
     bluetoothAudio.end(false);
     bluetoothRunning = false;
-    bluetoothPeak = 0;
+    bluetoothPacketAt = 0;
   }
 }
 void startHotspot() {
@@ -249,21 +254,49 @@ void render(uint32_t now) {
   }
   memcpy(pixels, sceneFrame, n * sizeof(CRGB));
   if (audioMode != 0) {
-    // A demo slider never reads hardware; GPIO34 ADC1 is read only in analog mode.
-    if (audioMode == 1) audioLevel = demoLevel / 100.0f;
-    else if (audioMode == 2) {
-      for (int i = 0; i < 32; ++i)
-        audioLevel = facefx::audioEnvelope(analogRead(34), micBaseline, micLevel);
-    } else audioLevel = bluetoothRunning && bluetoothAudio.is_connected() &&
-                        now - bluetoothPacketAt < 500 ?
-                        facefx::clamp(bluetoothPeak / 16000.0f) : 0;
+    uint8_t fresh[audiofx::Bands] = {};
+    if (audioMode == 1) {
+      // Demo shows a static frequency profile, not a fake travelling wave.
+      for (int b = 0; b < audiofx::Bands; ++b)
+        fresh[b] = demoLevel * (audiofx::Bands - b) / audiofx::Bands;
+    } else if (audioMode == 2) {
+      int16_t ordered[audiofx::Samples];
+      uint32_t captureAt = micros();
+      // Capture one uninterrupted window; collecting short bursts over
+      // multiple frames would produce false frequencies at the gaps.
+      for (int i = 0; i < audiofx::Samples; ++i) {
+        float sample = analogRead(34);
+        micBaseline += (sample - micBaseline) * 0.005f;
+        ordered[i] =
+            (int16_t)constrain((int)((sample - micBaseline) * 16), -32768, 32767);
+        delayMicroseconds(100);
+      }
+      float sampleRate = audiofx::Samples * 1000000.0f / fmaxf(1, micros() - captureAt);
+      audiofx::spectrum(ordered, sampleRate, fresh);
+    } else if (audioMode == 3 && bluetoothRunning && bluetoothAudio.is_connected() &&
+               now - bluetoothPacketAt < 500) {
+      int16_t ordered[audiofx::Samples];
+      portENTER_CRITICAL(&bluetoothMux);
+      for (int i = 0; i < audiofx::Samples; ++i)
+        ordered[i] = bluetoothSamples[(bluetoothWrite + i) % audiofx::Samples];
+      portEXIT_CRITICAL(&bluetoothMux);
+      audiofx::spectrum(ordered, 11025, fresh);
+    } else if (audioMode == 4 && now - phonePacketAt < 500) {
+      memcpy(fresh, phoneBands, sizeof fresh);
+    }
+    audioLevel = 0;
+    for (int b = 0; b < audiofx::Bands; ++b) {
+      currentBands[b] = fresh[b] > currentBands[b] ?
+                        fresh[b] : (uint8_t)(currentBands[b] * 0.72f);
+      audioLevel = fmaxf(audioLevel, currentBands[b] / 100.0f);
+    }
     for (int x = 0; x < w; ++x) {
-      int bar = (int)(audioLevel * (2 + 5 * (0.45f + 0.55f *
-                          fabsf(sinf(x * 0.42f + now * 0.003f)))));
-      for (int y = H - 1; y >= H - bar && y >= 9; --y)
+      int band = x * audiofx::Bands / w;
+      int bar = (currentBands[band] * 8 + 99) / 100;
+      for (int y = H - 1; y >= H - bar; --y)
         point(x, y, y < 12 ? CRGB(255, 80, 140) : CRGB(30, 220, 240));
     }
-  } else audioLevel = 0;
+  } else { audioLevel = 0; memset(currentBands, 0, sizeof currentBands); }
   // Reveal from the center on boot or explicit replay. Diagnostics override this.
   if (now - startupAt < 1300) {
     float progress = facefx::clamp((now - startupAt) / 1300.0f);
@@ -341,6 +374,24 @@ bool body(JsonDocument& d, bool array = false, size_t limit = 1024) {
       (array ? !d.is<JsonArray>() : !d.is<JsonObject>())) { error("Invalid JSON"); return false; }
   return true;
 }
+void audioPost() {
+  if (audioMode != 4) {
+    server.send(409, "text/plain", "Select phone mic audio mode first"); return;
+  }
+  JsonDocument d; if (!body(d, true, 128)) return;
+  if (d.size() != audiofx::Bands) { error("Expected 16 frequency bands"); return; }
+  uint8_t staged[audiofx::Bands];
+  int i = 0;
+  for (JsonVariant value : d.as<JsonArray>()) {
+    if (!value.is<int>() || value.as<int>() < 0 || value.as<int>() > 100) {
+      error("Bands must be integers from 0 to 100"); return;
+    }
+    staged[i++] = value.as<int>();
+  }
+  memcpy(phoneBands, staged, sizeof phoneBands);
+  phonePacketAt = millis();
+  server.send(200, "application/json", "{\"ok\":true}");
+}
 void update() {
   JsonDocument d; if (!body(d)) return;
   // Reject wrong types before applying anything; malformed patches are atomic.
@@ -366,7 +417,7 @@ void update() {
       t < 0 || t > 2000 || nextPanels < 1 || nextPanels > 2 ||
       nextLayout < 0 || nextLayout > 2 || nextAA < 0 || nextAA > 2 ||
       nextThreshold < 0 || nextThreshold > 90 || nextShader < 0 || nextShader > 3 ||
-      nextAudio < 0 || nextAudio > 3 || nextDemo < 0 || nextDemo > 100 ||
+      nextAudio < 0 || nextAudio > 4 || nextDemo < 0 || nextDemo > 100 ||
       !isfinite(lx) || !isfinite(ly) || lx < -1 || lx > 1 || ly < -1 || ly > 1) {
     error("Invalid settings"); return;
   }
@@ -498,6 +549,7 @@ void capabilities() {
   d["sensorPin"] = BOOP_PIN;
   d["renderer"] = "procedural-2d";
   d["maxPanels"] = 2; d["micPin"] = 34;
+  d["audioBands"] = audiofx::Bands;
   d["frameFormat"] = "rgb888"; d["textMaxLength"] = 96;
   JsonArray a = d["expressions"].to<JsonArray>();
   for (auto n : names) a.add(n);
@@ -510,6 +562,7 @@ void status() {
   d["clients"] = WiFi.softAPgetStationNum();
   d["sensorActive"] = BOOP_PIN >= 0 && sensorLow;
   d["audioLevel"] = audioLevel;
+  d["phoneMicActive"] = audioMode == 4 && millis() - phonePacketAt < 500;
   d["bluetoothConnected"] = bluetoothRunning && bluetoothAudio.is_connected();
   d["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() :
             WiFi.softAPIP().toString();
@@ -626,6 +679,7 @@ void setup() {
   server.on("/api/status", HTTP_GET, status);
   server.on("/api/network", HTTP_GET, networkGet);
   server.on("/api/network", HTTP_POST, networkPost);
+  server.on("/api/audio", HTTP_POST, audioPost);
   server.on("/api/diagnostics", HTTP_POST, diagnostics);
   server.on("/api/boop", HTTP_POST, testBoop);
   server.on("/api/startup", HTTP_POST, []() { startupAt = millis(); dirty = true; state(); });

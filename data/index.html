@@ -112,10 +112,11 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
   <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
   <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
-  <label>Audio bars <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option></select></label>
+  <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option><option value="4">Phone mic (Android app)</option></select></label>
   <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
   <p class="hint">Analog mode needs a biased, 3.3 V-safe microphone output on GPIO34 (ADC1). Never connect raw microphones or 5 V signals directly.</p>
   <p class="warning">Bluetooth music: pair your phone to <strong>MuzzleMotion-Audio</strong> while this mode is on. This receives music for visualization but does not play it. Your phone may stop using its own speaker unless its OS supports dual audio output.</p>
+  <p class="hint">For speaker playback, choose <strong>Phone mic</strong> and run the Android companion app from <code>android-mic/</code> on the same Wi‑Fi. It listens through the phone microphone and sends 16 frequency bands over your local network; it does not capture the internal media stream. Keep the app open while using it. Android audio routing may vary by device.</p>
   <button id="startup">Replay startup reveal</button>
 </section>
 <section data-panel="text" role="tabpanel" hidden>

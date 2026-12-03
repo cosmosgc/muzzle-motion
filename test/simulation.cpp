@@ -2,6 +2,7 @@
 // Or: c++ -std=c++11 test/simulation.cpp -o simulation-test
 #include "../include/FaceSimulation.h"
 #include "../include/FaceSimulation/Effects.h"
+#include "../include/AudioSpectrum.h"
 #include "../include/TextScroller.h"
 #include <assert.h>
 #include <stdio.h>
@@ -68,6 +69,23 @@ int main(int argc, char** argv) {
   float baseline=2048,level=0;
   for(int i=0;i<100;++i) audioEnvelope(2048,baseline,level);
   assert(audioEnvelope(3000,baseline,level)>0);
+  // Frequency-specific test: changing the sine pitch must move the dominant bar.
+  int16_t lowTone[audiofx::Samples], highTone[audiofx::Samples], silence[audiofx::Samples] = {};
+  uint8_t lowBands[audiofx::Bands], highBands[audiofx::Bands], quiet[audiofx::Bands];
+  for (int i = 0; i < audiofx::Samples; ++i) {
+    lowTone[i] = (int16_t)(10000 * sinf(6.2831853f * 300 * i / 11025));
+    highTone[i] = (int16_t)(10000 * sinf(6.2831853f * 2900 * i / 11025));
+  }
+  audiofx::spectrum(lowTone, 11025, lowBands);
+  audiofx::spectrum(highTone, 11025, highBands);
+  audiofx::spectrum(silence, 11025, quiet);
+  int lowPeak=0, highPeak=0;
+  for(int i=0;i<audiofx::Bands;++i) {
+    if(lowBands[i]>lowBands[lowPeak])lowPeak=i;
+    if(highBands[i]>highBands[highPeak])highPeak=i;
+    assert(quiet[i]==0);
+  }
+  assert(highPeak>lowPeak+3 && lowBands[lowPeak]>30 && highBands[highPeak]>30);
 
   Simulation a,b;
   a.seed(123);b.seed(123);
@@ -111,5 +129,5 @@ int main(int argc, char** argv) {
     }
     fclose(file);
   }
-  puts("PASS: visor moods/layouts, effects, audio envelope, gaze, blink, AA, seeded simulation, bounded rendering, text clipping");
+  puts("PASS: visor moods/layouts, real FFT frequency bands, effects, gaze, blink, AA, seeded simulation, text clipping");
 }

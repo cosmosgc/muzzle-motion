@@ -1,0 +1,38 @@
+# Muzzle Motion Mic for Android
+
+This companion app turns **phone microphone** input into 16 frequency bands and
+sends only band levels (0–100), not raw audio or recordings, to the ESP32 over
+local Wi‑Fi. It does **not** use Bluetooth or request audio playback focus.
+Music may continue on your phone speaker, but Android's routing, noise
+suppression and echo handling vary by device; this cannot be guaranteed.
+
+## Install on this Windows workstation
+
+1. Run `build-apk.bat` here. It needs Android SDK Platform 35, Build Tools
+   35.0.0 and a JDK. It creates `build/MuzzleMotionMic.apk`, a locally signed
+   **debug APK** (not an app-store release). The signing key stays in ignored
+   `build/`. To update the same installed app later, keep that keystore.
+2. Copy the APK to your phone and install it, or connect a phone by USB and
+   run `adb install -r build/MuzzleMotionMic.apk`. Android may ask you to permit
+   installing an APK from this source. Do not install an untrusted copy.
+3. Flash the latest ESP32 firmware **and** filesystem image. Open its
+   dashboard's Effects tab and select **Phone mic (Android app)**. Put your
+   phone on the ESP32 hotspot, or preferably put both phone and ESP32 on the
+   same trusted home Wi‑Fi to keep online music available.
+4. In the app, enter the device's private IPv4 address (default
+   `192.168.4.1`; on home Wi‑Fi read the station IP in the ESP32 serial
+   monitor or dashboard Network tab). Tap **Start microphone spectrum**,
+   grant mic permission, and leave the app visible. Stop recording before
+   leaving the app; it also stops automatically when backgrounded.
+
+The app sends HTTP on the trusted local network; the ESP32 dashboard has no
+authentication or TLS. Do not use on an untrusted/shared network or port
+forward the controller. Private IPv4 destinations are enforced in the app.
+Wi‑Fi credentials are never entered in this app. No cloud service is used.
+
+Host-only algorithm test:
+
+```text
+javac -d build/test-classes src/com/muzzlemotion/mic/Spectrum.java src/com/muzzlemotion/mic/TestSpectrum.java
+java -ea -cp build/test-classes com.muzzlemotion.mic.TestSpectrum
+```

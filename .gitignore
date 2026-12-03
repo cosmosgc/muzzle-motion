@@ -9,3 +9,4 @@ simulation-test.obj
 determining-pins-on-esp32-v0-172u7vqwgxx51.webp
 # Local user reference art and exported sample arrays; not bundled into firmware.
 ref/
+android-mic/build/

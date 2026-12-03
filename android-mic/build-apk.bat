@@ -1,0 +1,54 @@
+@echo off
+setlocal EnableExtensions
+pushd "%~dp0" || goto :failure
+if not defined ANDROID_HOME set "ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk"
+if not defined JAVA_HOME (
+  if exist "C:\Program Files\Java\jdk-24\bin\javac.exe" set "JAVA_HOME=C:\Program Files\Java\jdk-24"
+)
+set "TOOLS=%ANDROID_HOME%\build-tools\35.0.0"
+set "ANDROID_JAR=%ANDROID_HOME%\platforms\android-35\android.jar"
+if not exist "%TOOLS%\aapt.exe" goto :missing
+if not exist "%ANDROID_JAR%" goto :missing
+if not exist "%JAVA_HOME%\bin\javac.exe" goto :missing
+
+if not exist build\classes mkdir build\classes
+if not exist build\dex mkdir build\dex
+"%TOOLS%\aapt.exe" package -f -M AndroidManifest.xml -S res -I "%ANDROID_JAR%" -F build\unsigned.apk
+if errorlevel 1 goto :failure
+"%JAVA_HOME%\bin\javac.exe" -source 8 -target 8 -cp "%ANDROID_JAR%" -d build\classes src\com\muzzlemotion\mic\MainActivity.java src\com\muzzlemotion\mic\Spectrum.java
+if errorlevel 1 goto :failure
+"%JAVA_HOME%\bin\jar.exe" cf build\app.jar -C build\classes com\muzzlemotion\mic\MainActivity.class -C build\classes com\muzzlemotion\mic\MainActivity$Bars.class -C build\classes com\muzzlemotion\mic\Spectrum.class
+if errorlevel 1 goto :failure
+call "%TOOLS%\d8.bat" --min-api 26 --lib "%ANDROID_JAR%" --output build\dex build\app.jar
+if errorlevel 1 goto :failure
+pushd build\dex
+"%TOOLS%\aapt.exe" add ..\unsigned.apk classes.dex
+if errorlevel 1 (
+  popd
+  goto :failure
+)
+popd
+"%TOOLS%\zipalign.exe" -f 4 build\unsigned.apk build\aligned.apk
+if errorlevel 1 goto :failure
+if not exist build\debug.keystore (
+  "%JAVA_HOME%\bin\keytool.exe" -genkeypair -keystore build\debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+  if errorlevel 1 goto :failure
+)
+call "%TOOLS%\apksigner.bat" sign --ks build\debug.keystore --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out build\MuzzleMotionMic.apk build\aligned.apk
+if errorlevel 1 goto :failure
+call "%TOOLS%\apksigner.bat" verify build\MuzzleMotionMic.apk
+if errorlevel 1 goto :failure
+echo.
+echo APK ready: %CD%\build\MuzzleMotionMic.apk
+echo Copy it to your Android phone or install with: adb install -r build\MuzzleMotionMic.apk
+popd
+pause
+exit /b 0
+
+:missing
+echo Install Android SDK Platform 35, Build Tools 35.0.0 and a JDK.
+:failure
+echo Android APK build failed.
+popd
+pause
+exit /b 1
