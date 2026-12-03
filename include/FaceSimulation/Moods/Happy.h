@@ -9,6 +9,7 @@ static const float HappyPose[ParameterCount] = {
   0.0f,  // MouthOpen
   0.0f,  // RightWink
   0.0f,  // Hearts
-  0.6f   // Cheeks
+  0.6f,  // Cheeks
+  0.72f  // EyeRoundness: soft lifted eyes
 };
 }}

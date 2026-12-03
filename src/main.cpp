@@ -225,7 +225,7 @@ void render(uint32_t now) {
   float sculptPose[facefx::ParameterCount] = {
     liveExpression.eyeOpen / 100.0f, liveExpression.curve / 100.0f,
     liveExpression.tilt / 100.0f, liveExpression.jawOpen / 100.0f,
-    0, 0, 0.35f
+    0, 0, 0.35f, 1.0f - liveExpression.wing / 100.0f
   };
   simulation.setStyle(face == "sculpt" && !booped ? liveExpression.wing / 100.0f : 0.5f,
                       face == "sculpt" && !booped ? liveExpression.jag / 100.0f : 0.65f);

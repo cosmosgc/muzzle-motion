@@ -45,13 +45,23 @@ int main(int argc, char** argv) {
   settle(s,Angry);
   auto angry=frame(s);
   assert(distance(neutral,angry)>1000);
+  Simulation rounded;
+  settle(rounded,Neutral);
+  Color neutralLowerEye=rounded.pixel(78,70,320,160,primary,accent,true,false);
+  Color angryLowerEye=s.pixel(78,70,320,160,primary,accent,true,false);
+  assert(neutralLowerEye.r+neutralLowerEye.g+neutralLowerEye.b>250);
+  assert(angryLowerEye.r+angryLowerEye.g+angryLowerEye.b<10);
+  settle(rounded,Surprised);
+  assert(distance(neutral,frame(rounded))>1000);
+  settle(rounded,Sleepy);
+  assert(distance(neutral,frame(rounded))>1000);
   assert(distance(neutral,intermediate)<distance(neutral,angry)*0.5f);
   assert(distance(intermediate,angry)>100);
   settle(s,Neutral);
   settle(s,Neutral,1,-1);
   assert(distance(neutral,frame(s))>1000); // manual gaze moves the entire visor shape
   settle(s,Neutral);
-  // A filled visor must have no central pupil cutout or white catchlight.
+  // Rounded neutral eyes stay solid: no central pupil cutout or white catchlight.
   for (int center : {78,242}) {
     Color solid=s.pixel(center,45,320,160,primary,accent,true,false);
     assert(solid.r+solid.g+solid.b>250);
@@ -75,7 +85,7 @@ int main(int argc, char** argv) {
   assert(steps>=3);
   Simulation sculpt;
   settle(sculpt,Neutral);
-  float customPose[ParameterCount]={0.35f,-0.8f,1.0f,0.6f,0,0,0.35f};
+  float customPose[ParameterCount]={0.35f,-0.8f,1.0f,0.6f,0,0,0.35f,0};
   sculpt.setStyle(1,1);
   sculpt.update(0.1f,Neutral,1,false,false,0,0,0,customPose);
   assert(distance(frame(s),frame(sculpt))>1000);
@@ -93,9 +103,14 @@ int main(int argc, char** argv) {
   // Each single-panel visor view samples a different region of the same 32x16 design.
   Color full=s.pixel(3,5,16,16,primary,accent,true,true,0);
   Color left=s.pixel(3,5,16,16,primary,accent,true,true,1);
-  Color right=s.pixel(3,5,16,16,primary,accent,true,true,2);
   assert(fabsf(full.r-left.r)+fabsf(full.g-left.g)+fabsf(full.b-left.b)>1);
-  assert(fabsf(left.r-right.r)+fabsf(left.g-right.g)+fabsf(left.b-right.b)>1);
+  float cropDifference=0;
+  for(int y=2;y<9;++y) for(int x=0;x<16;++x) {
+    Color l=s.pixel(x,y,16,16,primary,accent,true,true,1);
+    Color r=s.pixel(x,y,16,16,primary,accent,true,true,2);
+    cropDifference+=fabsf(l.r-r.r)+fabsf(l.g-r.g)+fabsf(l.b-r.b);
+  }
+  assert(cropDifference>100);
   assert(s.pixel(6,5,32,16,primary,accent,true,true,0).g>=0);
   assert(effect(Color(0,120,0),3,4,100,1).r!=effect(Color(0,120,0),9,4,100,1).r);
   assert(antialias(Color(2,5,7),1,0.1f).g==0);

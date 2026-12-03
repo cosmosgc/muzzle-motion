@@ -88,6 +88,19 @@ async function check(kind, panelWidth, height) {
   const sculptClosed=new Uint8Array(await frame());
   assert(sculptOpen.reduce((n,v,i)=>n+(v!==sculptClosed[i]),0)>30,
     'editor settings alter rendered eyes and jaw on both profiles');
+  await post('state',{face:'neutral'});
+  time+=50;
+  const neutralPixels=new Uint8Array(await frame());
+  await post('state',{face:'angry'});
+  time+=50;
+  const angryPixels=new Uint8Array(await frame());
+  assert(neutralPixels.reduce((n,v,i)=>n+(v!==angryPixels[i]),0)>30,
+    'rounded neutral and sharp angry eyes render differently');
+  await post('state',{face:'surprised'});
+  time+=50;
+  const surprisedPixels=new Uint8Array(await frame());
+  assert(neutralPixels.reduce((n,v,i)=>n+(v!==surprisedPixels[i]),0)>30,
+    'surprised mood has a distinct eye and mouth silhouette');
   if (kind === 'ws2812') {
     time += 2000; // finish startup reveal
     await post('state', {face:'neutral',panels:2,shader:0,audioMode:0,

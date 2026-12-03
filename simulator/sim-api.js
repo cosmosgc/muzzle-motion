@@ -13,9 +13,9 @@
     {slot:3,name:'Fangs',eyeOpen:100,eyeTilt:25,eyeWing:65,jawCurve:20,jawOpen:45,jawJag:100}
   ];
   const targets = [
-    [.82,1,0,0,0,0,.6], [1,.1,0,0,0,0,0], [.65,-.7,1,0,0,0,0],
-    [.75,-1,-.7,0,0,0,.2], [.15,0,0,0,0,0,0], [1.2,0,0,1,0,0,0],
-    [.9,.8,0,0,1,0,.7], [.85,1,0,0,0,1,.7]
+    [.82,1,0,0,0,0,.6,.72], [1,.1,0,0,0,0,0,.95], [.65,-.7,1,0,0,0,0,.05],
+    [.75,-1,-.7,0,0,0,.2,.78], [.22,0,0,0,0,0,0,.85], [1.2,0,0,1,0,0,0,1],
+    [.9,.8,0,0,1,0,.7,.8], [.85,1,0,0,0,1,.7,.9]
   ];
   const defaults = {
     face:'happy',color:'22d3ee',accent:'f472b6',brightness:20,speed:100,
@@ -99,7 +99,12 @@
         pose[2]*(-outward)*.18+gaze[0]*dx*.16+gaze[1]*.35;
       const taper=clamp((5.8-outward)/9.5,.17,1);
       const thickness=.22+2.6*open*taper;
-      if(Math.abs(dx)<5.45&&yy>=top&&yy<top+thickness)
+      const wedge=Math.min(1-Math.abs(dx)/5.45,
+        (yy-top)/1.5,(top+thickness-yy)/1.5);
+      const ovalWidth=3.25-.7*clamp(open-.85),ovalHeight=.10+2*open;
+      const ovalY=yy-(5.2-.20*pose[1]+pose[2]*(-outward)*.13+gaze[1]*.35);
+      const oval=1-dx*dx/(ovalWidth*ovalWidth)-ovalY*ovalY/(ovalHeight*ovalHeight);
+      if(mix(wedge,oval,clamp(pose[7]))>0)
         result=state.multicolor?blend(accent,primary,clamp((outward+4.8)/10)):primary;
     }
     const mx=x-16,span=11.3-pose[3]*1.7;
@@ -127,10 +132,11 @@
     const dt=clamp((now-lastTick)/1000,0,.1);lastTick=now;
     const mood=now<boopUntil?7:Math.max(0,names.indexOf(state.face));
     const target=state.face==='sculpt'&&now>=boopUntil?
-      [state.eyeOpen/100,state.jawCurve/100,state.eyeTilt/100,state.jawOpen/100,0,0,.35]:
+      [state.eyeOpen/100,state.jawCurve/100,state.eyeTilt/100,state.jawOpen/100,
+        0,0,.35,1-state.eyeWing/100]:
       targets[Math.min(7,mood)];
     const alpha=state.transitionMs===0?1:1-Math.exp(-dt*3000/state.transitionMs);
-    for(let i=0;i<7;i++)pose[i]=mix(pose[i],target[i],alpha);
+    for(let i=0;i<8;i++)pose[i]=mix(pose[i],target[i],alpha);
     if(state.autoLook){
       attention-=dt*state.speed/100;
       if(attention<=0){

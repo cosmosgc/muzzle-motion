@@ -16,7 +16,7 @@ inline Color mix(Color a, Color b, float t) {
   return Color(mix(a.r,b.r,t), mix(a.g,b.g,t), mix(a.b,b.b,t));
 }
 class Simulation {
-  float pose[ParameterCount] = {0.82f, 1, 0, 0, 0, 0, 0.5f};
+  float pose[ParameterCount] = {0.82f, 1, 0, 0, 0, 0, 0.5f, 0.72f};
   float wingStyle = 0.5f, jagStyle = 0.65f;
   float gazeX = 0, gazeY = 0, velocityX = 0, velocityY = 0;
   float targetX = 0, targetY = 0, attentionTime = 0;
@@ -45,8 +45,8 @@ class Simulation {
     Color result;
     float yy = y - head;
     float shut = closure();
-    // Each eye is a single swept visor wedge. Gaze moves and shears the whole
-    // silhouette instead of moving a pupil inside a human-looking eyeball.
+    // Blend a soft filled capsule into the sharper visor wedge as the mood
+    // changes. Neither shape has a pupil; gaze moves the whole silhouette.
     for (int eye = 0; eye < 2; ++eye) {
       float cx = eye ? 24.2f : 7.8f;
       float dx = x - cx - gazeX * 0.65f;
@@ -58,7 +58,15 @@ class Simulation {
                   gazeX * dx * 0.16f + gazeY * 0.35f;
       float taper = clamp((5.8f - outward) / 9.5f, 0.17f, 1);
       float thickness = 0.22f + 2.6f * open * taper;
-      if (fabsf(dx) < 5.45f && yy >= top && yy < top + thickness)
+      float wedge = fminf(1 - fabsf(dx) / 5.45f,
+                          fminf((yy - top) / 1.5f, (top + thickness - yy) / 1.5f));
+      float ovalWidth = 3.25f - 0.7f * clamp(open - 0.85f);
+      float ovalHeight = 0.10f + 2.0f * open;
+      float ovalY = yy - (5.2f - 0.20f * pose[Smile] +
+                          pose[Tilt] * (-outward) * 0.13f + gazeY * 0.35f);
+      float oval = 1 - dx*dx / (ovalWidth*ovalWidth) -
+                   ovalY*ovalY / (ovalHeight*ovalHeight);
+      if (mix(wedge, oval, clamp(pose[EyeRoundness])) > 0)
         result = multicolor ? mix(accent, primary, clamp((outward + 4.8f) / 10.0f)) : primary;
     }
     // Long stepped LED jaw with alternating notches and short fangs.
