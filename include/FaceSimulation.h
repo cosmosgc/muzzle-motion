@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <math.h>
+#include "FaceSimulation/MoodPresets.h"
 
 // Procedural geometry in a 16x16 design space. No frame sequences or render-time allocation.
 // The clock and seed are supplied by the caller, which also makes simulation reproducible in tests.
@@ -14,9 +15,6 @@ inline float mix(float a, float b, float t) { return a + (b - a) * t; }
 inline Color mix(Color a, Color b, float t) {
   return Color(mix(a.r,b.r,t), mix(a.g,b.g,t), mix(a.b,b.b,t));
 }
-enum Mood { Happy, Neutral, Angry, Sad, Sleepy, Surprised, Wink, Heart };
-enum Parameter { Openness, Smile, Tilt, MouthOpen, RightWink, Hearts, Cheeks, ParameterCount };
-
 class Simulation {
   float pose[ParameterCount] = {0.82f, 1, 0, 0, 0, 0, 0.5f};
   float gazeX = 0, gazeY = 0, velocityX = 0, velocityY = 0;
@@ -88,19 +86,10 @@ public:
   void blinkNow() { blinkAge = 0; blinkWait = 2.8f + randomUnit() * 4; }
   void update(float seconds, Mood mood, float speed, bool autoBlink, bool autoLook,
               float manualX, float manualY, int transitionMs) {
-    const float targets[][ParameterCount] = {
-      {0.82f, 1, 0, 0, 0, 0, 0.6f}, // happy
-      {1, 0.1f, 0, 0, 0, 0, 0},     // neutral
-      {0.65f, -0.7f, 1, 0, 0, 0, 0}, // angry
-      {0.75f, -1, -0.7f, 0, 0, 0, 0.2f}, // sad
-      {0.15f, 0, 0, 0, 0, 0, 0},   // sleepy
-      {1.2f, 0, 0, 1, 0, 0, 0},    // surprised
-      {0.9f, 0.8f, 0, 0, 1, 0, 0.7f}, // wink
-      {0.85f, 1, 0, 0, 0, 1, 0.7f} // heart
-    };
+    const float* targetPose = mooddata::poseFor(mood);
     float dt = clamp(seconds, 0, 0.1f), simDt = dt * speed;
     float alpha = transitionMs == 0 ? 1 : 1 - expf(-dt * 3000 / transitionMs);
-    for (int i = 0; i < ParameterCount; ++i) pose[i] = mix(pose[i], targets[mood][i], alpha);
+    for (int i = 0; i < ParameterCount; ++i) pose[i] = mix(pose[i], targetPose[i], alpha);
     attentionTime = fmaxf(-1, attentionTime - simDt);
     if (autoLook && attentionTime <= 0) {
       attentionTime = 0.7f + randomUnit() * 3.2f;

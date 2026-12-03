@@ -20,6 +20,7 @@ This is a local prototype: any device with the AP password can change settings o
 ## Controls
 
 - Eight procedural moods (happy, neutral, angry, sad, sleepy, surprised, wink, heart), plus custom artwork. `include/FaceSimulation.h` generates eyes, pupils, eyelids, mouth and cheeks from geometry. Eyes choose randomized points of interest, settle with a damped spring, and blink with continuous eyelid closure. There is no looping face-frame sequence.
+- Each mood's editable pose is isolated in `include/FaceSimulation/Moods/<Mood>.h`; the parameter order is documented in `MoodTypes.h`, and `MoodPresets.h` registers the presets. Shared facial geometry remains in `FaceSimulation.h`. To add a new mood, add its pose header and register its enum, preset and firmware expression name.
 - Change **Eye / primary color** and **Mouth / accent color**, choose Candy/Ember/Forest/Twilight palettes, or disable two-color shading. Enable **Smooth pixel edges** for 3×3 subpixel sampling: edge brightness changes smoothly even on the 16×16 panel.
 - **Mirror horizontally** flips the image in the physical output mapping to compensate for a panel whose DIN starts on the opposite side. It defaults on; toggle it in the dashboard if face/text reads backward. Saved in NVS.
 - **Mood transition** controls how quickly eye shape, mouth curvature and color approach the new mood (0 = instant; up to 2000 ms). Text/custom transitions crossfade. Rapidly switching moods retargets the current pose.
