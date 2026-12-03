@@ -176,6 +176,7 @@ input[type=text]{min-width:0;width:65%;padding:8px}
     <button id="send">Send custom face</button>
   </div>
   <label>Import image <input id="import" type="file" accept="image/*"></label>
+  <label>Import exported face JSON <input id="faceImport" type="file" accept=".json,application/json"></label>
   <button id="export">Export JSON</button>
   <h2>Backup &amp; restore</h2>
   <p class="hint">Export saves settings, four expression presets, custom artwork and disabled-pixel mask. Wi‑Fi passwords and hotspot secrets are never included. Import validates the file first, downloads a pre-import backup, and may temporarily change the displayed face. Keep your original file until you verify the restored panel.</p>
@@ -500,6 +501,20 @@ $('export').onclick=()=>{
   a.href=URL.createObjectURL(new Blob([JSON.stringify(pixels)],{type:'application/json'}));
   a.download='face.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
+$('faceImport').onchange=()=>action(async()=>{
+  const file=$('faceImport').files?.[0];
+  if(!file)return;
+  try{
+    if(file.size>50000)throw Error('Face JSON exceeds 50 KB');
+    const colors=JSON.parse(await file.text());
+    if(!Array.isArray(colors)||colors.length!==dimensions.width*dimensions.height||
+       !colors.every(c=>typeof c==='string'&&/^[0-9a-f]{6}$/i.test(c)))
+      throw Error('Face JSON must contain one six-digit RGB color per current pixel');
+    pixels=colors.slice();drawPixels();
+    status('Drawing loaded locally; press Send custom face to save it on the device');
+  }catch(e){status('Face import failed: '+e.message)}
+  finally{$('faceImport').value=''}
+});
 const backupStateKeys=['face','color','accent','brightness','speed','blink','blackout','reactions',
   'multicolor','antialias','mirrorX','panels','layout','aaMode','aaThreshold','shader','audioMode',
   'demoLevel','autoLook','lookX','lookY','transitionMs','textActive','message','textSpeed','textRepeat',

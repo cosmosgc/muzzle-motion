@@ -239,5 +239,11 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(state.color,prior.state.color);
   assert.equal(custom[4],prior.artwork[4]);
   assert.deepEqual(masked,prior.disabled);
+  const legacyFace=Array(512).fill('654321');
+  el('faceImport').files=[{size:JSON.stringify(legacyFace).length,text:async()=>JSON.stringify(legacyFace)}];
+  const beforeFaceImport=calls.length;
+  el('faceImport').onchange();await run('queue');
+  assert.equal(run('pixels[4]'),'654321');
+  assert.equal(calls.length,beforeFaceImport,'legacy drawing import is local until sent');
   console.log('PASS: navigation, expression presets, audio tuning, setup wizard, backup/restore/rollback, mask recovery');
 })().catch(e=>{console.error(e);process.exitCode=1;});
