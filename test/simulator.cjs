@@ -66,6 +66,28 @@ async function check(kind, panelWidth, height) {
   assert.equal((await post('save', {})).status, 200);
   assert(store.has('muzzle-motion-simulator-' + kind));
   assert.equal((await get('network')).ip, 'browser simulation');
+  response=await post('expressions',{slot:2,name:'Blade',eyeOpen:105,eyeTilt:-30,
+    eyeWing:75,jawCurve:50,jawOpen:20,jawJag:90});
+  assert.equal(response.status,200);
+  assert.equal((await get('expressions')).slots[2].name,'Blade');
+  await post('state',{face:'sculpt',expressionSlot:2});
+  assert.equal((await get('state')).eyeWing,75);
+  assert.equal((await post('expressions',{slot:1,name:'bad',eyeOpen:100})).status,400);
+  await post('state',{audioMode:1,demoLevel:50,sensitivity:200,bassBoost:200,
+    smoothing:0,barPlacement:1});
+  time+=2000;
+  await frame();
+  assert.equal(window.muzzleSimulator.state.barPlacement,1);
+  await post('state',{face:'sculpt',panels:2,shader:0,audioMode:0,
+    transitionMs:0,autoLook:false,blink:false,eyeOpen:140,eyeWing:100,
+    jawOpen:65,jawJag:100});
+  time+=1000;
+  const sculptOpen=new Uint8Array(await frame());
+  await post('state',{eyeOpen:10,eyeWing:0,jawOpen:0,jawJag:0});
+  time+=50;
+  const sculptClosed=new Uint8Array(await frame());
+  assert(sculptOpen.reduce((n,v,i)=>n+(v!==sculptClosed[i]),0)>30,
+    'editor settings alter rendered eyes and jaw on both profiles');
   if (kind === 'ws2812') {
     time += 2000; // finish startup reveal
     await post('state', {face:'neutral',panels:2,shader:0,audioMode:0,

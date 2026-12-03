@@ -12,6 +12,7 @@
 #include "Display.h"
 #endif
 #include "AudioSpectrum.h"
+#include "AudioTuning.h"
 #include "FaceSimulation.h"
 #include "FaceSimulation/Effects.h"
 #include "TextScroller.h"
@@ -49,6 +50,20 @@ int transitionMs = 650, textSpeed = 12;
 bool autoLook = true, multicolor = true, antialias = true, mirrorX = true;
 int panels = 1, layout = 0, aaMode = 1, aaThreshold = 0, shader = 0, audioMode = 0;
 int demoLevel = 0;
+int sensitivity = 100, bassBoost = 100, smoothing = 72, barPlacement = 0;
+struct Expression {
+  char name[17];
+  uint8_t eyeOpen, jawOpen, wing, jag;
+  int8_t tilt, curve;
+};
+Expression expressions[4] = {
+  {"Visor", 90, 0, 50, 65, 0, 70},
+  {"Sharp", 75, 0, 85, 85, 65, -35},
+  {"Soft", 105, 5, 20, 35, -30, 60},
+  {"Fangs", 100, 45, 65, 100, 25, 20}
+};
+Expression liveExpression = expressions[0];
+int expressionSlot = 0;
 float micBaseline = 2048, audioLevel = 0;
 BluetoothA2DPSink bluetoothAudio;
 portMUX_TYPE bluetoothMux = portMUX_INITIALIZER_UNLOCKED;
@@ -74,7 +89,7 @@ float measuredFps = 0;
 uint32_t reactionStart = 0, manualStart = 0, lastBoop = 0, diagnosticStart = 0;
 bool reacting = false, manualHold = false, boopSeen = false, sensorLow = false, sensorLatched = false;
 uint32_t sensorChanged = 0;
-const char* names[] = {"happy", "neutral", "angry", "sad", "sleepy", "surprised", "wink", "heart", "custom"};
+const char* names[] = {"happy", "neutral", "angry", "sad", "sleepy", "surprised", "wink", "heart", "custom", "sculpt"};
 int width() { return display.width(); }
 int count() { return width() * H; }
 void receiveAudio(const uint8_t* data, uint32_t length) {
@@ -207,7 +222,15 @@ void render(uint32_t now) {
   facefx::Mood mood = facefx::Neutral;
   for (int i = 0; i < 8; ++i) if (face == names[i]) mood = (facefx::Mood)i;
   if (booped) mood = facefx::Heart;
-  simulation.update(dt, mood, speed / 100.0f, blink, autoLook, lookX, lookY, transitionMs);
+  float sculptPose[facefx::ParameterCount] = {
+    liveExpression.eyeOpen / 100.0f, liveExpression.curve / 100.0f,
+    liveExpression.tilt / 100.0f, liveExpression.jawOpen / 100.0f,
+    0, 0, 0.35f
+  };
+  simulation.setStyle(face == "sculpt" && !booped ? liveExpression.wing / 100.0f : 0.5f,
+                      face == "sculpt" && !booped ? liveExpression.jag / 100.0f : 0.65f);
+  simulation.update(dt, mood, speed / 100.0f, blink, autoLook, lookX, lookY, transitionMs,
+                    face == "sculpt" && !booped ? sculptPose : nullptr);
   float colorBlend = transitionMs == 0 ? 1 : 1 - expf(-dt * 3000 / transitionMs);
   smoothPrimary = facefx::mix(smoothPrimary, floatColor(color), colorBlend);
   smoothAccent = facefx::mix(smoothAccent, floatColor(accent), colorBlend);
@@ -295,15 +318,18 @@ void render(uint32_t now) {
     }
     audioLevel = 0;
     for (int b = 0; b < audiofx::Bands; ++b) {
-      currentBands[b] = fresh[b] > currentBands[b] ?
-                        fresh[b] : (uint8_t)(currentBands[b] * 0.72f);
+      currentBands[b] = audiofx::tuneBand(fresh[b], currentBands[b], b,
+                                         sensitivity, bassBoost, smoothing);
       audioLevel = fmaxf(audioLevel, currentBands[b] / 100.0f);
     }
     for (int x = 0; x < w; ++x) {
       int band = x * audiofx::Bands / w;
       int bar = (currentBands[band] * (H / 2) + 99) / 100;
-      for (int y = H - 1; y >= H - bar; --y)
-        point(x, y, y < H - 4 ? CRGB(255, 80, 140) : CRGB(30, 220, 240));
+      for (int j = 0; j < bar; ++j) {
+        CRGB c = j < 4 ? CRGB(30, 220, 240) : CRGB(255, 80, 140);
+        if (barPlacement == 0 || barPlacement == 2) point(x, H - 1 - j, c);
+        if (barPlacement == 1 || barPlacement == 2) point(x, j, c);
+      }
     }
   } else { audioLevel = 0; memset(currentBands, 0, sizeof currentBands); }
   // Reveal from the center on boot or explicit replay. Diagnostics override this.
@@ -326,6 +352,12 @@ void state() {
   d["aaMode"] = aaMode; d["aaThreshold"] = aaThreshold;
   d["shader"] = shader; d["audioMode"] = audioMode;
   d["demoLevel"] = demoLevel;
+  d["sensitivity"] = sensitivity; d["bassBoost"] = bassBoost;
+  d["smoothing"] = smoothing; d["barPlacement"] = barPlacement;
+  d["expressionSlot"] = expressionSlot;
+  d["eyeOpen"] = liveExpression.eyeOpen; d["eyeTilt"] = liveExpression.tilt;
+  d["jawCurve"] = liveExpression.curve; d["jawOpen"] = liveExpression.jawOpen;
+  d["eyeWing"] = liveExpression.wing; d["jawJag"] = liveExpression.jag;
   d["autoLook"] = autoLook; d["lookX"] = lookX; d["lookY"] = lookY;
   d["transitionMs"] = transitionMs;
   d["textActive"] = textActive; d["message"] = message;
@@ -339,6 +371,49 @@ void state() {
 }
 void error(const char* msg) { server.send(400, "text/plain", msg); }
 bool body(JsonDocument& d, bool array, size_t limit);
+void expressionGet() {
+  JsonDocument d;
+  JsonArray slots = d["slots"].to<JsonArray>();
+  for (int i = 0; i < 4; ++i) {
+    JsonObject item = slots.add<JsonObject>();
+    item["slot"] = i; item["name"] = expressions[i].name;
+    item["eyeOpen"] = expressions[i].eyeOpen; item["eyeTilt"] = expressions[i].tilt;
+    item["jawCurve"] = expressions[i].curve; item["jawOpen"] = expressions[i].jawOpen;
+    item["eyeWing"] = expressions[i].wing; item["jawJag"] = expressions[i].jag;
+  }
+  String out; serializeJson(d, out); server.send(200, "application/json", out);
+}
+void expressionPost() {
+  JsonDocument d; if (!body(d, false, 512)) return;
+  JsonObject obj = d.as<JsonObject>();
+  for (const char* key : {"slot", "eyeOpen", "eyeTilt", "jawCurve", "jawOpen", "eyeWing", "jawJag"})
+    if (!obj[key].is<int>()) { error("Expression requires integer settings"); return; }
+  if (!obj["name"].is<const char*>()) { error("Expression name required"); return; }
+  int slot = d["slot"].as<int>(), open = d["eyeOpen"].as<int>(), tilt = d["eyeTilt"].as<int>();
+  int curve = d["jawCurve"].as<int>(), jaw = d["jawOpen"].as<int>();
+  int wing = d["eyeWing"].as<int>(), jag = d["jawJag"].as<int>();
+  String name = d["name"].as<String>();
+  if (slot < 0 || slot > 3 || open < 10 || open > 140 || tilt < -100 || tilt > 100 ||
+      curve < -100 || curve > 100 || jaw < 0 || jaw > 100 ||
+      wing < 0 || wing > 100 || jag < 0 || jag > 100 ||
+      name.isEmpty() || name.length() > 16) { error("Invalid expression preset"); return; }
+  for (unsigned char c : name) if (c < 32 || c > 126) { error("Use a printable ASCII name"); return; }
+  Expression next = {};
+  name.toCharArray(next.name, sizeof next.name);
+  next.eyeOpen = open; next.tilt = tilt; next.curve = curve;
+  next.jawOpen = jaw; next.wing = wing; next.jag = jag;
+  char key[8]; snprintf(key, sizeof key, "expr%d", slot);
+  if (prefs.putBytes(key, &next, sizeof next) != sizeof next) {
+    server.send(500, "text/plain", "Could not save preset"); return;
+  }
+  expressions[slot] = next;
+  if (slot == expressionSlot) { liveExpression = next; dirty = true; }
+  // A saved startup face must follow edits to its preset even if Save startup
+  // settings was pressed before the preset was updated.
+  if (slot == prefs.getInt("exprSlot", 0))
+    prefs.putBytes("liveExpr", &next, sizeof next);
+  expressionGet();
+}
 void networkGet() {
   JsonDocument d;
   d["ssid"] = stationSsid;
@@ -408,7 +483,9 @@ void update() {
   for (const char* key : {"face", "color", "accent"})
     if (!object[key].isUnbound() && !object[key].is<const char*>()) { error("Expected string"); return; }
   for (const char* key : {"brightness", "speed", "transitionMs", "panels", "layout",
-                          "aaMode", "aaThreshold", "shader", "audioMode", "demoLevel"})
+                          "aaMode", "aaThreshold", "shader", "audioMode", "demoLevel",
+                          "sensitivity", "bassBoost", "smoothing", "barPlacement",
+                          "expressionSlot", "eyeOpen", "eyeTilt", "jawCurve", "jawOpen", "eyeWing", "jawJag"})
     if (!object[key].isUnbound() && !object[key].is<int>()) { error("Expected integer"); return; }
   for (const char* key : {"blink", "blackout", "reactions", "autoLook", "multicolor", "antialias", "mirrorX"})
     if (!object[key].isUnbound() && !object[key].is<bool>()) { error("Expected boolean"); return; }
@@ -421,12 +498,26 @@ void update() {
   int nextAA = d["aaMode"] | aaMode, nextThreshold = d["aaThreshold"] | aaThreshold;
   int nextShader = d["shader"] | shader, nextAudio = d["audioMode"] | audioMode;
   int nextDemo = d["demoLevel"] | demoLevel;
+  int nextSensitivity = d["sensitivity"] | sensitivity, nextBass = d["bassBoost"] | bassBoost;
+  int nextSmoothing = d["smoothing"] | smoothing, nextPlacement = d["barPlacement"] | barPlacement;
+  int nextSlot = d["expressionSlot"] | expressionSlot;
+  Expression nextExpr = nextSlot >= 0 && nextSlot < 4 && nextSlot != expressionSlot ?
+                        expressions[nextSlot] : liveExpression;
+  int nextOpen = d["eyeOpen"] | (int)nextExpr.eyeOpen, nextTilt = d["eyeTilt"] | (int)nextExpr.tilt;
+  int nextCurve = d["jawCurve"] | (int)nextExpr.curve, nextJaw = d["jawOpen"] | (int)nextExpr.jawOpen;
+  int nextWing = d["eyeWing"] | (int)nextExpr.wing, nextJag = d["jawJag"] | (int)nextExpr.jag;
   float lx = d["lookX"] | lookX, ly = d["lookY"] | lookY;
   if (!validFace(f) || !hexColor(c) || !hexColor(a) || b < 0 || b > 100 || s < 25 || s > 300 ||
       t < 0 || t > 2000 || nextPanels < 1 || nextPanels > 2 ||
       nextLayout < 0 || nextLayout > 2 || nextAA < 0 || nextAA > 2 ||
       nextThreshold < 0 || nextThreshold > 90 || nextShader < 0 || nextShader > 3 ||
       nextAudio < 0 || nextAudio > 4 || nextDemo < 0 || nextDemo > 100 ||
+      nextSensitivity < 25 || nextSensitivity > 300 || nextBass < 0 || nextBass > 200 ||
+      nextSmoothing < 0 || nextSmoothing > 95 || nextPlacement < 0 || nextPlacement > 2 ||
+      nextSlot < 0 || nextSlot > 3 || nextOpen < 10 || nextOpen > 140 ||
+      nextTilt < -100 || nextTilt > 100 || nextCurve < -100 || nextCurve > 100 ||
+      nextJaw < 0 || nextJaw > 100 || nextWing < 0 || nextWing > 100 ||
+      nextJag < 0 || nextJag > 100 ||
       !isfinite(lx) || !isfinite(ly) || lx < -1 || lx > 1 || ly < -1 || ly > 1) {
     error("Invalid settings"); return;
   }
@@ -443,6 +534,12 @@ void update() {
   }
   layout = nextLayout; aaMode = nextAA; aaThreshold = nextThreshold;
   shader = nextShader; audioMode = nextAudio; demoLevel = nextDemo;
+  sensitivity = nextSensitivity; bassBoost = nextBass;
+  smoothing = nextSmoothing; barPlacement = nextPlacement;
+  expressionSlot = nextSlot;
+  nextExpr.eyeOpen = nextOpen; nextExpr.tilt = nextTilt; nextExpr.curve = nextCurve;
+  nextExpr.jawOpen = nextJaw; nextExpr.wing = nextWing; nextExpr.jag = nextJag;
+  liveExpression = nextExpr;
   antialias = aaMode != 0;
   accent = a; transitionMs = t; lookX = lx; lookY = ly;
   autoLook = d["autoLook"] | autoLook; multicolor = d["multicolor"] | multicolor;
@@ -466,6 +563,13 @@ void save() {
   prefs.putInt("panels", panels); prefs.putInt("layout", layout);
   prefs.putInt("aaMode", aaMode); prefs.putInt("aaThreshold", aaThreshold);
   prefs.putInt("shader", shader); prefs.putInt("audioMode", audioMode);
+  prefs.putInt("demoLevel", demoLevel);
+  prefs.putInt("sensitivity", sensitivity); prefs.putInt("bassBoost", bassBoost);
+  prefs.putInt("smoothing", smoothing); prefs.putInt("barPlace", barPlacement);
+  prefs.putInt("exprSlot", expressionSlot);
+  prefs.putBytes("liveExpr", &liveExpression, sizeof liveExpression);
+  prefs.putString("message", message); prefs.putInt("textSpeed", textSpeed);
+  prefs.putBool("textRepeat", textRepeat);
   prefs.putFloat("lookX", lookX); prefs.putFloat("lookY", lookY);
   prefs.putInt("transition", transitionMs);
   server.send(200, "text/plain", "Saved");
@@ -618,6 +722,40 @@ void setup() {
   aaThreshold = constrain(prefs.getInt("aaThreshold", 0), 0, 90);
   shader = constrain(prefs.getInt("shader", 0), 0, 3);
   audioMode = constrain(prefs.getInt("audioMode", 0), 0, 2);
+  demoLevel = constrain(prefs.getInt("demoLevel", 0), 0, 100);
+  sensitivity = constrain(prefs.getInt("sensitivity", 100), 25, 300);
+  bassBoost = constrain(prefs.getInt("bassBoost", 100), 0, 200);
+  smoothing = constrain(prefs.getInt("smoothing", 72), 0, 95);
+  barPlacement = constrain(prefs.getInt("barPlace", 0), 0, 2);
+  for (int i = 0; i < 4; ++i) {
+    char key[8]; snprintf(key, sizeof key, "expr%d", i);
+    Expression restored;
+    if (prefs.getBytesLength(key) == sizeof restored &&
+        prefs.getBytes(key, &restored, sizeof restored) == sizeof restored &&
+        restored.name[16] == 0 && restored.name[0] &&
+        restored.eyeOpen >= 10 && restored.eyeOpen <= 140 &&
+        restored.tilt >= -100 && restored.tilt <= 100 &&
+        restored.curve >= -100 && restored.curve <= 100 &&
+        restored.jawOpen <= 100 && restored.wing <= 100 && restored.jag <= 100)
+      expressions[i] = restored;
+  }
+  expressionSlot = constrain(prefs.getInt("exprSlot", 0), 0, 3);
+  liveExpression = expressions[expressionSlot];
+  Expression savedLive;
+  if (prefs.getBytesLength("liveExpr") == sizeof savedLive &&
+      prefs.getBytes("liveExpr", &savedLive, sizeof savedLive) == sizeof savedLive &&
+      savedLive.name[16] == 0 && savedLive.name[0] &&
+      savedLive.eyeOpen >= 10 && savedLive.eyeOpen <= 140 &&
+      savedLive.tilt >= -100 && savedLive.tilt <= 100 &&
+      savedLive.curve >= -100 && savedLive.curve <= 100 &&
+      savedLive.jawOpen <= 100 && savedLive.wing <= 100 && savedLive.jag <= 100)
+    liveExpression = savedLive;
+  message = prefs.getString("message", "HELLO!");
+  if (message.length() < 1 || message.length() > 96) message = "HELLO!";
+  for (unsigned char c : message)
+    if (c < 32 || c > 126) { message = "HELLO!"; break; }
+  textSpeed = constrain(prefs.getInt("textSpeed", 12), 2, 40);
+  textRepeat = prefs.getBool("textRepeat", false);
   display.setMirrorX(mirrorX);
   autoLook = prefs.getBool("autoLook", true);
   lookX = prefs.getFloat("lookX", 0); lookY = prefs.getFloat("lookY", 0);
@@ -694,6 +832,8 @@ void setup() {
   server.on("/api/network", HTTP_GET, networkGet);
   server.on("/api/network", HTTP_POST, networkPost);
   server.on("/api/audio", HTTP_POST, audioPost);
+  server.on("/api/expressions", HTTP_GET, expressionGet);
+  server.on("/api/expressions", HTTP_POST, expressionPost);
   server.on("/api/diagnostics", HTTP_POST, diagnostics);
   server.on("/api/boop", HTTP_POST, testBoop);
   server.on("/api/startup", HTTP_POST, []() { startupAt = millis(); dirty = true; state(); });

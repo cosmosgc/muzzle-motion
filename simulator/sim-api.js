@@ -4,7 +4,14 @@
   const panelWidth = kind === 'hub75' ? 64 : 16;
   const height = kind === 'hub75' ? 32 : 16;
   const storageKey = 'muzzle-motion-simulator-' + kind;
-  const names = ['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom'];
+  const names = ['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom','sculpt'];
+  const expressionFields=['eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'];
+  const defaultSlots=[
+    {slot:0,name:'Visor',eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65},
+    {slot:1,name:'Sharp',eyeOpen:75,eyeTilt:65,eyeWing:85,jawCurve:-35,jawOpen:0,jawJag:85},
+    {slot:2,name:'Soft',eyeOpen:105,eyeTilt:-30,eyeWing:20,jawCurve:60,jawOpen:5,jawJag:35},
+    {slot:3,name:'Fangs',eyeOpen:100,eyeTilt:25,eyeWing:65,jawCurve:20,jawOpen:45,jawJag:100}
+  ];
   const targets = [
     [.82,1,0,0,0,0,.6], [1,.1,0,0,0,0,0], [.65,-.7,1,0,0,0,0],
     [.75,-1,-.7,0,0,0,.2], [.15,0,0,0,0,0,0], [1.2,0,0,1,0,0,0],
@@ -14,12 +21,16 @@
     face:'happy',color:'22d3ee',accent:'f472b6',brightness:20,speed:100,
     blink:true,blackout:false,reactions:true,multicolor:true,antialias:true,mirrorX:true,
     panels:kind==='hub75'?2:1,layout:0,aaMode:1,aaThreshold:0,shader:0,audioMode:0,
-    demoLevel:0,autoLook:true,lookX:0,lookY:0,transitionMs:650,
+    demoLevel:0,sensitivity:100,bassBoost:100,smoothing:72,barPlacement:0,
+    expressionSlot:0,eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65,
+    autoLook:true,lookX:0,lookY:0,transitionMs:650,
     textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false,diagnostic:'none'
   };
   let saved;
   try { saved=JSON.parse(localStorage.getItem(storageKey)||'null'); } catch { saved=null; }
   let state={...defaults,...(saved?.state||{})};
+  let expressionSlots=Array.isArray(saved?.expressionSlots)&&saved.expressionSlots.length===4?
+    saved.expressionSlots:defaultSlots.map(s=>({...s}));
   state.panels=state.panels===2?2:1;
   const count=()=>panelWidth*state.panels*height, width=()=>panelWidth*state.panels;
   let artwork=Array.isArray(saved?.artwork)?saved.artwork.slice(0,count()):[];
@@ -38,7 +49,7 @@
     now<boopUntil?'boop':state.textActive?'text':state.face;
   const stateCopy=()=>({...state,activeFace:activeFace()});
   const persist=()=>localStorage.setItem(storageKey,JSON.stringify({
-    state,artwork,disabled:[...disabled],ssid:simulatedSsid
+    state,artwork,disabled:[...disabled],ssid:simulatedSsid,expressionSlots
   }));
   const glyphs=[
     [14,17,17,31,17,17,17],[30,17,17,30,17,17,30],[14,17,16,16,16,17,14],
@@ -82,8 +93,9 @@
     for(let eye=0;eye<2;eye++){
       const cx=eye?24.2:7.8,dx=x-cx-gaze[0]*.65,outward=eye?dx:-dx;
       const open=pose[0]*(1-shut)*(eye?1-pose[4]:1);
+      const wing=state.face==='sculpt'&&now>=boopUntil?state.eyeWing/100:.5;
       const top=3.5+Math.max(0,-outward)*.24-
-        Math.max(0,outward)*(.09+.06*pose[1])+
+        Math.max(0,outward)*(.05+.16*wing+.06*pose[1])+
         pose[2]*(-outward)*.18+gaze[0]*dx*.16+gaze[1]*.35;
       const taper=clamp((5.8-outward)/9.5,.17,1);
       const thickness=.22+2.6*open*taper;
@@ -95,10 +107,11 @@
       const corner=Math.abs(mx)/span;
       const jaw=12.6-pose[1]*(corner-.25)*1.35-gaze[0]*mx*.055;
       const step=Math.floor((x-4)/2.3);
-      const notch=step%3===0?.85:step%3===2?-.65:0;
+      const jag=state.face==='sculpt'&&now>=boopUntil?state.jawJag/100:.65;
+      const notch=(step%3===0?1.30:step%3===2?-1:0)*jag;
       const edge=jaw+notch,gap=pose[3]*(1.4+1.4*(1-corner));
       const lip=Math.abs(yy-edge)<.68;
-      const fang=step%3===1&&pose[3]<.65&&Math.abs(yy-edge-1.1)<.52;
+      const fang=step%3===1&&jag>.15&&pose[3]<.65&&Math.abs(yy-edge-1.1)<.52;
       const lower=gap>.4&&corner<.86&&Math.abs(yy-edge-gap)<.55;
       if(lip||fang||lower)
         result=state.multicolor?blend(primary,accent,clamp((x-4)/24)):primary;
@@ -113,8 +126,11 @@
     now=performance.now();
     const dt=clamp((now-lastTick)/1000,0,.1);lastTick=now;
     const mood=now<boopUntil?7:Math.max(0,names.indexOf(state.face));
+    const target=state.face==='sculpt'&&now>=boopUntil?
+      [state.eyeOpen/100,state.jawCurve/100,state.eyeTilt/100,state.jawOpen/100,0,0,.35]:
+      targets[Math.min(7,mood)];
     const alpha=state.transitionMs===0?1:1-Math.exp(-dt*3000/state.transitionMs);
-    for(let i=0;i<7;i++)pose[i]=mix(pose[i],targets[Math.min(7,mood)][i],alpha);
+    for(let i=0;i<7;i++)pose[i]=mix(pose[i],target[i],alpha);
     if(state.autoLook){
       attention-=dt*state.speed/100;
       if(attention<=0){
@@ -172,7 +188,9 @@
       else if(state.audioMode===4&&now-externalAt<500)level=externalBands[b];
       else if(state.audioMode===2||state.audioMode===3)
         level=(Math.sin(now/260+b*.9)+1)*16+(Math.sin(now/670-b*.5)+1)*18;
-      bandValues[b]=Math.max(level,bandValues[b]*.72);
+      const weight=b<8?state.bassBoost+(100-state.bassBoost)*b/8:100;
+      level=Math.min(100,Math.floor(level*state.sensitivity*weight/10000));
+      bandValues[b]=Math.max(level,Math.floor(bandValues[b]*state.smoothing/100));
     }
   }
   function frame(){
@@ -213,8 +231,14 @@
           c=effect(c,x,y);
         }else c=rgb(artwork[i]||'000000');
         if(state.audioMode){
-          const bar=Math.ceil(bandValues[Math.floor(x*16/w)]*8/100);
-          if(y>=height-bar)c=y<height-4?[255,80,140]:[30,220,240];
+          const bar=Math.ceil(bandValues[Math.floor(x*16/w)]*(height/2)/100);
+          const fromBottom=height-1-y,fromTop=y;
+          if((state.barPlacement!==1&&fromBottom<bar)||
+             (state.barPlacement!==0&&fromTop<bar)){
+            const distance=state.barPlacement===1?fromTop:
+              state.barPlacement===0?fromBottom:Math.min(fromTop,fromBottom);
+            c=distance<4?[30,220,240]:[255,80,140];
+          }
         }
         if(now<openingUntil){
           const progress=clamp(1-(openingUntil-now)/1300);
@@ -249,7 +273,17 @@
           if(payload.panels!==undefined&&![1,2].includes(payload.panels))return failure('Invalid panels');
           if(payload.face!==undefined&&!names.includes(payload.face))return failure('Invalid face');
           if(payload.audioMode!==undefined&&(payload.audioMode<0||payload.audioMode>4))return failure('Invalid audio mode');
+          const ranges={sensitivity:[25,300],bassBoost:[0,200],smoothing:[0,95],
+            barPlacement:[0,2],expressionSlot:[0,3],eyeOpen:[10,140],
+            eyeTilt:[-100,100],eyeWing:[0,100],jawCurve:[-100,100],
+            jawOpen:[0,100],jawJag:[0,100]};
+          if(Object.entries(ranges).some(([k,[lo,hi]])=>payload[k]!==undefined&&
+             (!Number.isInteger(payload[k])||payload[k]<lo||payload[k]>hi)))
+            return failure('Invalid audio or expression setting');
           const resized=payload.panels!==undefined&&payload.panels!==state.panels;
+          if(payload.expressionSlot!==undefined&&payload.expressionSlot!==state.expressionSlot)
+            Object.assign(state,Object.fromEntries(expressionFields.map(k=>
+              [k,expressionSlots[payload.expressionSlot][k]])));
           Object.assign(state,payload);
           if(payload.face!==undefined){state.textActive=false;state.diagnostic='none';boopUntil=0}
           if(resized){textPosition=width();artwork.length=count();disabled=new Set([...disabled].filter(i=>i<count()))}
@@ -275,6 +309,21 @@
           artwork=payload.slice();state.face='custom';state.textActive=false;
         }
         return reply(Array.from({length:count()},(_,i)=>artwork[i]||'000000'));
+      case 'expressions':
+        if(post){
+          const ranges={eyeOpen:[10,140],eyeTilt:[-100,100],eyeWing:[0,100],
+            jawCurve:[-100,100],jawOpen:[0,100],jawJag:[0,100]};
+          if(!payload||!Number.isInteger(payload.slot)||payload.slot<0||payload.slot>3||
+             typeof payload.name!=='string'||!payload.name.match(/^[\x20-\x7e]{1,16}$/)||
+             Object.entries(ranges).some(([k,[lo,hi]])=>!Number.isInteger(payload[k])||
+               payload[k]<lo||payload[k]>hi))return failure('Invalid expression preset');
+          expressionSlots[payload.slot]={slot:payload.slot,name:payload.name,
+            ...Object.fromEntries(expressionFields.map(k=>[k,payload[k]]))};
+          if(payload.slot===state.expressionSlot)
+            Object.assign(state,Object.fromEntries(expressionFields.map(k=>[k,payload[k]])));
+          persist();
+        }
+        return reply({slots:expressionSlots.map(s=>({...s}))});
       case 'disabled':
         if(post){
           if(!Array.isArray(payload)||!payload.every(i=>Number.isInteger(i)&&i>=0&&i<count()))

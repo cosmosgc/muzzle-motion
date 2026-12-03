@@ -43,24 +43,45 @@ const document = {
 };
 const state = {
   face:'happy',activeFace:'happy',color:'22d3ee',accent:'f472b6',brightness:20,speed:100,
-  transitionMs:650,antialias:true,multicolor:true,autoLook:true,lookX:0,lookY:0,
+  transitionMs:650,antialias:true,multicolor:true,mirrorX:true,autoLook:true,lookX:0,lookY:0,
   blink:true,blackout:false,reactions:true,textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false,
-  panels:1,layout:0,aaMode:1,aaThreshold:0,shader:0,audioMode:0,demoLevel:0
+  panels:1,layout:0,aaMode:1,aaThreshold:0,shader:0,audioMode:0,demoLevel:0,
+  sensitivity:100,bassBoost:100,smoothing:72,barPlacement:0,expressionSlot:0,
+  eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65
 };
-let failMask = false, frameSize = 768;
+let failMask = false, failCustomOnce = false, frameSize = 768;
+let custom = Array(256).fill('ff0000'), masked = [];
+let expressionSlots=Array.from({length:4},(_,slot)=>({
+  slot,name:'Preset '+(slot+1),eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65
+}));
+const downloaded=[];
 let network={ssid:'',mode:'hotspot',hotspot:'Protogen-ABCD',ip:'192.168.4.1',bluetooth:'off'};
 const sandbox = vm.createContext({
-  document, console, Uint8Array, AbortController, TextEncoder,
+  document, console, Uint8Array, AbortController, TextEncoder, Blob,
+  URL:{createObjectURL(blob){downloaded.push(blob);return 'blob:test'},revokeObjectURL(){}},
+  confirm(){return true},
   setTimeout(fn){ timers.push(fn); return timers.length; }, clearTimeout(){}, setInterval(){},
   fetch: async(url,options={})=>{
     const endpoint=url.split('/').pop(),body=options.body===undefined?undefined:JSON.parse(options.body);
     calls.push({endpoint,body});
     if(endpoint==='disabled'&&body&&failMask)
       return {ok:false,text:async()=> 'Storage failed'};
+    if(endpoint==='custom'&&body&&failCustomOnce){
+      failCustomOnce=false;
+      return {ok:false,text:async()=> 'Storage failed'};
+    }
     let data;
-    if(endpoint==='capabilities') data={width:16*state.panels,height:16,driver:'ws2812b',sensorPin:-1,expressions:['happy','neutral','custom']};
+    if(endpoint==='capabilities') data={width:16*state.panels,height:16,panelWidth:16,driver:'ws2812b',sensorPin:-1,expressions:['happy','neutral','custom','sculpt']};
     else if(endpoint==='state'){
-      if(body)Object.assign(state,body);
+      if(body?.expressionSlot!==undefined&&body.expressionSlot!==state.expressionSlot)
+        Object.assign(state,expressionSlots[body.expressionSlot]);
+      if(body){
+        const {message,textSpeed,textRepeat,textActive,...settings}=body;
+        Object.assign(state,settings);
+        if(body.aaMode!==undefined)state.antialias=body.aaMode!==0;
+        else if(body.antialias!==undefined)state.aaMode=body.antialias?1:0;
+        if(body.face!==undefined)state.textActive=false;
+      }
       data={...state};
     }else if(endpoint==='status')data={ip:'192.168.4.1',uptimeMs:3000,freeHeap:150000,clients:1,sensorActive:false,fps:30,renderMs:3};
     else if(endpoint==='network'){
@@ -68,9 +89,19 @@ const sandbox = vm.createContext({
       else if(body)network={...network,ssid:body.ssid,mode:'connecting'};
       data={...network};
     }
-    else if(endpoint==='custom')data=Array(256*state.panels).fill('ff0000');
-    else if(endpoint==='disabled')data=body||[];
+    else if(endpoint==='custom'){
+      if(body){custom=body;state.face='custom'}
+      data=custom.length===256*state.panels?custom:Array(256*state.panels).fill('000000');
+    }
+    else if(endpoint==='disabled'){if(body)masked=body;data=masked}
+    else if(endpoint==='expressions'){
+      if(body)expressionSlots[body.slot]=body;
+      data={slots:expressionSlots};
+    }
     else if(endpoint==='text'){
+      if(body.message!==undefined)state.message=body.message;
+      if(body.speed!==undefined)state.textSpeed=body.speed;
+      if(body.repeat!==undefined)state.textRepeat=body.repeat;
       state.textActive=body.active;
       state.activeFace=body.active?'text':state.face;
       data={...state};
@@ -88,7 +119,7 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
 (async()=>{
   await flush();
   assert.equal(run('ready'),true);
-  assert.equal(el('faces').children.length,3);
+  assert.equal(el('faces').children.length,4);
   assert.equal(document.querySelectorAll('[data-tab]').length,6);
   document.querySelectorAll('[data-tab]').find(b=>b.dataset.tab==='network').onclick();
   assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='network').hidden,false);
@@ -153,5 +184,60 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(run('dimensions.width'),32);
   assert.equal(el('preview').width,512);
   assert.equal(run('pixels.length'),512);
-  console.log('PASS: tab navigation, network credentials/forget, audio controls, text, gaze, preview, mask recovery');
+  el('expressionSlot').value='1';el('expressionSlot').onchange();await run('queue');
+  assert.equal(state.expressionSlot,1);
+  el('eyeWing').value='90';el('eyeWing').onchange();await run('queue');
+  assert.equal(state.face,'sculpt');assert.equal(state.eyeWing,90);
+  el('expressionName').value='Kite';
+  el('saveExpression').onclick();await run('queue');
+  assert.equal(expressionSlots[1].name,'Kite');
+  el('sensitivity').value='140';el('sensitivity').onchange();await run('queue');
+  el('bassBoost').value='175';el('bassBoost').onchange();await run('queue');
+  el('barPlacement').value='2';el('barPlacement').onchange();await run('queue');
+  assert.equal(state.sensitivity,140);assert.equal(state.bassBoost,175);
+  assert.equal(state.barPlacement,2);
+  el('setupNext').onclick();el('setupRun').onclick();await run('queue');
+  assert(calls.some(c=>c.endpoint==='diagnostics'&&c.body?.mode==='corners'));
+  el('setupNext').onclick();el('setupRun').onclick();await run('queue');
+  assert(calls.some(c=>c.endpoint==='diagnostics'&&c.body?.mode==='chase'));
+  el('setupStop').onclick();await run('queue');
+  assert.equal(calls.filter(c=>c.endpoint==='diagnostics').at(-1).body.mode,'none');
+  // Backups contain no Wi-Fi password, and invalid data never reaches the device.
+  const backup=await run('captureBackup()');
+  assert.equal(backup.artwork.length,512);
+  assert.equal(JSON.stringify(backup).includes('secretPass'),false);
+  const beforeInvalid=calls.length;
+  assert.throws(()=>run('validateBackup({version:1,profile:\"ws2812b\"},capabilitiesInfo)'));
+  sandbox.badBackup={...backup,profile:'hub75'};
+  assert.throws(()=>run('validateBackup(badBackup,capabilitiesInfo)'),/profile/);
+  assert.equal(calls.length,beforeInvalid);
+  el('backupExport').onclick();await run('queue');
+  assert.match(await downloaded.at(-1).text(),/\"version\":1/);
+  const savedBackup=JSON.parse(JSON.stringify(backup));
+  savedBackup.state.color='00ff00';
+  savedBackup.state.message='RESTORED';
+  savedBackup.state.textSpeed=23;
+  savedBackup.state.textRepeat=true;
+  savedBackup.state.antialias=false;
+  savedBackup.state.aaMode=0;
+  savedBackup.artwork[4]='123456';
+  savedBackup.disabled=[5];
+  el('backupImport').files=[{size:JSON.stringify(savedBackup).length,text:async()=>JSON.stringify(savedBackup)}];
+  el('backupImport').onchange();await run('queue');
+  assert.equal(state.color,'00ff00');
+  assert.equal(state.message,'RESTORED');
+  assert.equal(state.textSpeed,23);
+  assert.equal(state.textRepeat,true);
+  assert.equal(state.antialias,false);
+  assert.equal(custom[4],'123456');
+  assert.deepEqual(masked,[5]);
+  assert.equal(el('backupStatus').textContent.includes('restored'),true);
+  const prior=JSON.parse(JSON.stringify(await run('captureBackup()')));
+  failCustomOnce=true;
+  sandbox.oldBackup=backup;sandbox.priorBackup=prior;
+  await assert.rejects(run('applyBackup(oldBackup).catch(async e=>{await applyBackup(priorBackup);throw e})'),/Storage failed/);
+  assert.equal(state.color,prior.state.color);
+  assert.equal(custom[4],prior.artwork[4]);
+  assert.deepEqual(masked,prior.disabled);
+  console.log('PASS: navigation, expression presets, audio tuning, setup wizard, backup/restore/rollback, mask recovery');
 })().catch(e=>{console.error(e);process.exitCode=1;});

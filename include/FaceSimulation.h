@@ -17,6 +17,7 @@ inline Color mix(Color a, Color b, float t) {
 }
 class Simulation {
   float pose[ParameterCount] = {0.82f, 1, 0, 0, 0, 0, 0.5f};
+  float wingStyle = 0.5f, jagStyle = 0.65f;
   float gazeX = 0, gazeY = 0, velocityX = 0, velocityY = 0;
   float targetX = 0, targetY = 0, attentionTime = 0;
   float blinkWait = 3, blinkAge = 1, head = 0, headTarget = 0;
@@ -52,7 +53,7 @@ class Simulation {
       float outward = eye ? dx : -dx;
       float open = pose[Openness] * (1 - shut) * (eye ? 1 - pose[RightWink] : 1);
       float top = 3.5f + fmaxf(0, -outward) * 0.24f -
-                  fmaxf(0, outward) * (0.09f + 0.06f * pose[Smile]) +
+                  fmaxf(0, outward) * (0.05f + 0.16f * wingStyle + 0.06f * pose[Smile]) +
                   pose[Tilt] * (-outward) * 0.18f +
                   gazeX * dx * 0.16f + gazeY * 0.35f;
       float taper = clamp((5.8f - outward) / 9.5f, 0.17f, 1);
@@ -68,11 +69,11 @@ class Simulation {
       float jaw = 12.6f - pose[Smile] * (corner - 0.25f) * 1.35f -
                   gazeX * mx * 0.055f;
       int step = (int)floorf((x - 4.0f) / 2.3f);
-      float notch = step % 3 == 0 ? 0.85f : step % 3 == 2 ? -0.65f : 0;
+      float notch = (step % 3 == 0 ? 1.30f : step % 3 == 2 ? -1.0f : 0) * jagStyle;
       float edge = jaw + notch;
       float gap = pose[MouthOpen] * (1.4f + 1.4f * (1 - corner));
       bool lip = fabsf(yy - edge) < 0.68f;
-      bool fang = step % 3 == 1 && pose[MouthOpen] < 0.65f &&
+      bool fang = step % 3 == 1 && jagStyle > 0.15f && pose[MouthOpen] < 0.65f &&
                   fabsf(yy - edge - 1.1f) < 0.52f;
       bool lower = gap > 0.4f && corner < 0.86f &&
                    fabsf(yy - edge - gap) < 0.55f;
@@ -90,11 +91,15 @@ class Simulation {
     return mix(result, heart ? ink : Color(), pose[Hearts]);
   }
 public:
+  void setStyle(float wing, float jag) {
+    wingStyle = clamp(wing); jagStyle = clamp(jag);
+  }
   void seed(uint32_t value) { rng = value ? value : 1; }
   void blinkNow() { blinkAge = 0; blinkWait = 2.8f + randomUnit() * 4; }
   void update(float seconds, Mood mood, float speed, bool autoBlink, bool autoLook,
-              float manualX, float manualY, int transitionMs) {
-    const float* targetPose = mooddata::poseFor(mood);
+               float manualX, float manualY, int transitionMs,
+               const float* overridePose = nullptr) {
+    const float* targetPose = overridePose ? overridePose : mooddata::poseFor(mood);
     float dt = clamp(seconds, 0, 0.1f), simDt = dt * speed;
     float alpha = transitionMs == 0 ? 1 : 1 - expf(-dt * 3000 / transitionMs);
     for (int i = 0; i < ParameterCount; ++i) pose[i] = mix(pose[i], targetPose[i], alpha);

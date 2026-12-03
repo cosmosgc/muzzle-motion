@@ -44,6 +44,7 @@ small,.hint{color:#aebdcb}
 .gaze{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .gaze button{min-height:44px}
 input[type=text]{min-width:0;width:65%;padding:8px}
+.editor{border:1px solid #547084;border-radius:12px;padding:14px;margin:16px 0}
 .palette{display:flex;flex-wrap:wrap;gap:8px}
 #previewStatus{display:block;text-align:center;margin:8px}
 </style>
@@ -105,6 +106,19 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <label>Sensor reactions <input type="checkbox" id="reactions"></label>
   <label>Blackout <input type="checkbox" id="blackout"></label>
   <button id="save">Save startup settings</button>
+  <div class="editor">
+    <h2>Custom expression · pupil-free visor</h2>
+    <label>Preset slot <select id="expressionSlot"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option></select></label>
+    <label>Preset name <input id="expressionName" type="text" maxlength="16" value="Visor"></label>
+    <label>Eye openness <output id="eyeOpenLabel"></output><input id="eyeOpen" type="range" min="10" max="140" value="90"></label>
+    <label>Eye angle <output id="eyeTiltLabel"></output><input id="eyeTilt" type="range" min="-100" max="100" value="0"></label>
+    <label>Outer eye wing <output id="eyeWingLabel"></output><input id="eyeWing" type="range" min="0" max="100" value="50"></label>
+    <label>Jaw curve <output id="jawCurveLabel"></output><input id="jawCurve" type="range" min="-100" max="100" value="70"></label>
+    <label>Jaw opening <output id="jawOpenLabel"></output><input id="jawOpen" type="range" min="0" max="100" value="0"></label>
+    <label>Jagged edge <output id="jawJagLabel"></output><input id="jawJag" type="range" min="0" max="100" value="65"></label>
+    <p class="hint">Changes preview live. Save this preset to keep its name and shape; Save startup settings separately remembers the selected face, slot and current live shape after reboot.</p>
+    <button id="saveExpression">Save expression preset</button>
+  </div>
 </section>
 <section data-panel="effects" role="tabpanel" hidden>
   <h2>Pixel effects &amp; audio</h2>
@@ -114,6 +128,11 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
   <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option><option value="4">Phone mic (Android app)</option></select></label>
   <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
+  <label>Sensitivity <output id="sensitivityLabel">100%</output><input id="sensitivity" type="range" min="25" max="300" value="100"></label>
+  <label>Bass emphasis <output id="bassBoostLabel">100%</output><input id="bassBoost" type="range" min="0" max="200" value="100"></label>
+  <label>Release smoothing <output id="smoothingLabel">72%</output><input id="smoothing" type="range" min="0" max="95" value="72"></label>
+  <label>Bar placement <select id="barPlacement"><option value="0">Bottom</option><option value="1">Top</option><option value="2">Top &amp; bottom</option></select></label>
+  <p class="hint">Tuning applies to demo, analog, Bluetooth and Android phone-mic bands. 100% bass and sensitivity are neutral; 0% smoothing drops immediately, higher values fall more slowly.</p>
   <p class="hint">Analog mode needs a biased, 3.3 V-safe microphone output on GPIO34 (ADC1). Never connect raw microphones or 5 V signals directly.</p>
   <p class="warning">Bluetooth music: pair your phone to <strong>MuzzleMotion-Audio</strong> while this mode is on. This receives music for visualization but does not play it. Your phone may stop using its own speaker unless its OS supports dual audio output.</p>
   <p class="hint">For speaker playback, choose <strong>Phone mic</strong> and run the Android companion app from <code>android-mic/</code> on the same Wi‑Fi. It listens through the phone microphone and sends 16 frequency bands over your local network; it does not capture the internal media stream. Keep the app open while using it. Android audio routing may vary by device.</p>
@@ -140,6 +159,13 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   </div>
   <p class="hint">Tests stop automatically after 10 seconds. Avoid RGB test on an undersized power supply.</p>
   <p id="deviceInfo" class="hint">Loading device status…</p>
+  <div class="editor">
+    <h2>Panel setup wizard</h2>
+    <p id="setupGuide" class="warning">Identify the connected display before testing.</p>
+    <p id="setupStep" role="status">Loading panel information…</p>
+    <div class="buttons"><button id="setupBack">Previous</button><button id="setupRun">Run test</button><button id="setupNext">Next</button><button id="setupStop">Stop test</button></div>
+    <p class="hint">Start at low brightness. Tests time out after ten seconds; Stop test returns to the previous display. The browser cannot verify power, pinout or scan type.</p>
+  </div>
 </section>
 <section data-panel="art" role="tabpanel" hidden>
   <h2>Pixel editor</h2>
@@ -151,6 +177,10 @@ input[type=text]{min-width:0;width:65%;padding:8px}
   </div>
   <label>Import image <input id="import" type="file" accept="image/*"></label>
   <button id="export">Export JSON</button>
+  <h2>Backup &amp; restore</h2>
+  <p class="hint">Export saves settings, four expression presets, custom artwork and disabled-pixel mask. Wi‑Fi passwords and hotspot secrets are never included. Import validates the file first, downloads a pre-import backup, and may temporarily change the displayed face. Keep your original file until you verify the restored panel.</p>
+  <div class="buttons"><button id="backupExport">Download full backup</button><label>Import backup <input id="backupImport" type="file" accept=".json,application/json"></label></div>
+  <p id="backupStatus" role="status"></p>
 </section>
 <section data-panel="network" role="tabpanel" hidden>
   <h2>Network</h2>
@@ -166,6 +196,7 @@ input[type=text]{min-width:0;width:65%;padding:8px}
 const $=id=>document.getElementById(id);
 let state={},pixels=Array(256).fill('000000'),erase=false,dimensions={width:16,height:16},disabled=new Set(),maskMode=false,lastPixel='',maskBusy=false;
 let deviceFrame=new Uint8Array(256*3),ready=false,initializing=false;
+let capabilitiesInfo={},expressionSlots=[],setupIndex=0,editorTimer=0;
 const ctx=$('canvas').getContext('2d'),preview=$('preview').getContext('2d');
 async function api(path,body){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
@@ -189,9 +220,10 @@ function setTab(name){
 document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>setTab(button.dataset.tab));
 function apply(s){
   state=s;
-  for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel'])
+  for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel',
+                  'sensitivity','bassBoost','smoothing','eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'])
     if(document.activeElement!==$(k))$(k).value=s[k]??0;
-  for(const k of ['panels','layout','aaMode','shader','audioMode'])$(k).value=s[k]??0;
+  for(const k of ['panels','layout','aaMode','shader','audioMode','barPlacement','expressionSlot'])$(k).value=s[k]??0;
   for(const k of ['color','accent'])if(document.activeElement!==$(k))$(k).value='#'+s[k];
   for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).checked=s[k];
   $('brightLabel').value=s.brightness+'%';
@@ -199,12 +231,16 @@ function apply(s){
   $('transitionLabel').value=s.transitionMs===0?'Instant':s.transitionMs+' ms';
   $('aaThresholdLabel').value=(s.aaThreshold??0)+'%';
   $('demoLevelLabel').value=(s.demoLevel??0)+'%';
+  for(const k of ['sensitivity','bassBoost','smoothing','eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'])
+    $(k+'Label').value=(s[k]??0)+'%';
   $('layout').disabled=s.panels===2;
   $('demoLevel').disabled=s.audioMode!==1;
   $('textStatus').textContent=s.textActive?'Text is running'+(s.activeFace!=='text'?' (currently hidden).':'.'):'Text is stopped.';
   document.querySelectorAll('[data-x]').forEach(b=>b.classList.toggle('active',!s.autoLook&&Number(b.dataset.x)===s.lookX&&Number(b.dataset.y)===s.lookY));
   $('activeFace').textContent=s.activeFace;
   document.querySelectorAll('[data-face]').forEach(b=>b.classList.toggle('active',b.dataset.face===s.face));
+  if(document.activeElement!==$('expressionName'))
+    $('expressionName').value=expressionSlots[s.expressionSlot??0]?.name??'Visor';
   updateMaskStatus();
 }
 function updateMaskStatus(){
@@ -273,6 +309,7 @@ async function init(){
   try{
     $('faces').replaceChildren();
     const cap=await api('capabilities');
+    capabilitiesInfo=cap;
     dimensions={width:cap.width,height:cap.height};
     for(const id of ['canvas','preview']){$(id).width=cap.width*16;$(id).height=cap.height*16}
     $('hardware').textContent=`${cap.driver.toUpperCase()} ${cap.width} × ${cap.height}`;
@@ -285,6 +322,8 @@ async function init(){
     const [customFrame,masked]=await Promise.all([api('custom'),api('disabled')]);
     pixels=customFrame;disabled=new Set(masked);updateMaskStatus();drawPixels();
     deviceFrame=new Uint8Array(dimensions.width*dimensions.height*3);
+    expressionSlots=(await api('expressions')).slots;
+    renderSetup();
     apply(await api('state'));ready=true;
     $('message').value=state.message;
     $('textSpeed').value=state.textSpeed;
@@ -294,22 +333,71 @@ async function init(){
   }catch(e){status('Connection failed: '+e.message)}
   finally{initializing=false}
 }
-for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel']){
+for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel','sensitivity','bassBoost','smoothing']){
   $(k).oninput=()=>{
     const labels={brightness:'brightLabel',speed:'speedLabel',transitionMs:'transitionLabel',
-      aaThreshold:'aaThresholdLabel',demoLevel:'demoLevelLabel'};
+      aaThreshold:'aaThresholdLabel',demoLevel:'demoLevelLabel',sensitivity:'sensitivityLabel',
+      bassBoost:'bassBoostLabel',smoothing:'smoothingLabel'};
     $(labels[k]).value=k==='speed'?(Number($(k).value)/100).toFixed(2)+'×':
       k==='transitionMs'?$(k).value+' ms':$(k).value+'%';
   };
   $(k).onchange=()=>update({[k]:Number($(k).value)});
 }
-for(const k of ['layout','aaMode','shader','audioMode'])
+for(const k of ['layout','aaMode','shader','audioMode','barPlacement'])
   $(k).onchange=()=>update({[k]:Number($(k).value)});
+const expressionKeys=['eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'];
+for(const k of expressionKeys){
+  $(k).oninput=()=>{
+    $(k+'Label').value=$(k).value+'%';
+    clearTimeout(editorTimer);
+    editorTimer=setTimeout(()=>update({face:'sculpt',[k]:Number($(k).value)}),110);
+  };
+  $(k).onchange=()=>{clearTimeout(editorTimer);update({face:'sculpt',[k]:Number($(k).value)})};
+}
+$('expressionSlot').onchange=()=>action(async()=>{
+  apply(await api('state',{expressionSlot:Number($('expressionSlot').value),face:'sculpt'}));
+});
+$('saveExpression').onclick=()=>action(async()=>{
+  const name=$('expressionName').value.trim();
+  if(!/^[\x20-\x7e]{1,16}$/.test(name))throw Error('Use 1–16 printable ASCII characters for the preset name');
+  const payload={slot:Number($('expressionSlot').value),name};
+  for(const k of expressionKeys)payload[k]=Number($(k).value);
+  const result=await api('expressions',payload);
+  expressionSlots=result.slots;
+  apply(await api('state',{expressionSlot:payload.slot,face:'sculpt',...Object.fromEntries(expressionKeys.map(k=>[k,payload[k]]))}));
+  status('Expression preset saved');
+});
 $('panels').onchange=()=>action(async()=>{
   apply(await api('state',{panels:Number($('panels').value)}));
   ready=false;maskMode=false;lastPixel='';
 }).then(()=>init());
 $('startup').onclick=()=>action(async()=>{apply(await api('startup',{}));status('Startup reveal replayed')});
+function renderSetup(){
+  const hub=String(capabilitiesInfo.driver||'').startsWith('hub75');
+  const name=hub?'HUB75 experimental 64×32':'WS2812B 16×16';
+  $('setupGuide').textContent=hub
+    ?'Experimental HUB75: confirm standard 1/16 scan, library default GPIO map, ribbon direction and a fused external 5 V supply. No real panel has been validated; do not assume P3 determines wiring. Turn off Mirror horizontally while checking physical corners.'
+    :'WS2812B: check 16×16 serpentine mapping, GPIO16 data through a 5 V AHCT buffer, fused external 5 V power and a common ground. Two matrices chain DOUT to DIN. Turn off Mirror horizontally while checking physical corners.';
+  const steps=[
+    `1/4 · ${name}: disconnect power before inspecting wiring; keep brightness low.`,
+    '2/4 · Corners (Mirror horizontally off): verify red top-left, green top-right, blue bottom-left, white bottom-right.',
+    '3/4 · Chase: follow the lit pixel across every row and panel; stop if orientation is wrong.',
+    '4/4 · Stop tests, check all pixels return to the face, then save your configuration.'
+  ];
+  $('setupStep').textContent=steps[setupIndex];
+  $('setupBack').disabled=setupIndex===0;
+  $('setupNext').disabled=setupIndex===3;
+  $('setupRun').disabled=setupIndex===0||setupIndex===3;
+}
+$('setupBack').onclick=()=>{setupIndex=Math.max(0,setupIndex-1);renderSetup()};
+$('setupNext').onclick=()=>{setupIndex=Math.min(3,setupIndex+1);renderSetup()};
+$('setupRun').onclick=()=>action(async()=>{
+  const mode=setupIndex===1?'corners':'chase';
+  apply(await api('diagnostics',{mode}));status('Setup test: '+mode+' (10 seconds maximum)');
+});
+$('setupStop').onclick=()=>action(async()=>{
+  apply(await api('diagnostics',{mode:'none'}));status('Setup test stopped');
+});
 $('networkConnect').onclick=()=>{
   const ssid=$('networkSsid').value.trim(),password=$('networkPassword').value;
   if(!ssid||new TextEncoder().encode(ssid).length>32||!(password===''||password.length>=8&&password.length<=63)){
@@ -412,6 +500,107 @@ $('export').onclick=()=>{
   a.href=URL.createObjectURL(new Blob([JSON.stringify(pixels)],{type:'application/json'}));
   a.download='face.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
+const backupStateKeys=['face','color','accent','brightness','speed','blink','blackout','reactions',
+  'multicolor','antialias','mirrorX','panels','layout','aaMode','aaThreshold','shader','audioMode',
+  'demoLevel','autoLook','lookX','lookY','transitionMs','textActive','message','textSpeed','textRepeat',
+  'sensitivity','bassBoost','smoothing','barPlacement','expressionSlot',
+  ...expressionKeys];
+const numberRanges={brightness:[0,100],speed:[25,300],panels:[1,2],layout:[0,2],
+  aaMode:[0,2],aaThreshold:[0,90],shader:[0,3],audioMode:[0,4],demoLevel:[0,100],
+  lookX:[-1,1],lookY:[-1,1],transitionMs:[0,2000],textSpeed:[2,40],
+  sensitivity:[25,300],bassBoost:[0,200],smoothing:[0,95],barPlacement:[0,2],
+  expressionSlot:[0,3],eyeOpen:[10,140],eyeTilt:[-100,100],eyeWing:[0,100],
+  jawCurve:[-100,100],jawOpen:[0,100],jawJag:[0,100]};
+const boolKeys=['blink','blackout','reactions','multicolor','antialias','mirrorX','autoLook','textActive','textRepeat'];
+function profile(cap){return cap.driver.startsWith('hub75')?'hub75':'ws2812b'}
+function validateBackup(data,cap){
+  if(!data||typeof data!=='object'||Array.isArray(data)||data.version!==1||
+     data.profile!==profile(cap)||!data.dimensions||!data.state||!data.expressions)
+    throw Error('Unsupported backup version or display profile');
+  const s=data.state;
+  if(!['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom','sculpt'].includes(s.face)||
+     !/^[0-9a-f]{6}$/i.test(s.color)||!/^[0-9a-f]{6}$/i.test(s.accent)||
+     !/^[\x20-\x7e]{1,96}$/.test(s.message))throw Error('Invalid face, color or message');
+  for(const [k,[lo,hi]] of Object.entries(numberRanges))
+    if(!Number.isFinite(s[k])||s[k]<lo||s[k]>hi||
+       !['lookX','lookY'].includes(k)&&!Number.isInteger(s[k]))
+      throw Error('Invalid setting: '+k);
+  for(const k of boolKeys)if(typeof s[k]!=='boolean')throw Error('Invalid setting: '+k);
+  if(s.antialias!==(s.aaMode!==0))throw Error('Edge mode and anti-aliasing disagree');
+  const w=(cap.panelWidth??16)*s.panels;
+  if(data.dimensions.width!==w||data.dimensions.height!==cap.height||
+     !Array.isArray(data.artwork)||data.artwork.length!==w*cap.height||
+     !data.artwork.every(c=>typeof c==='string'&&/^[0-9a-f]{6}$/i.test(c)))
+    throw Error('Artwork dimensions or colors do not match this display');
+  if(!Array.isArray(data.disabled)||data.disabled.length>w*cap.height||
+     !data.disabled.every(i=>Number.isInteger(i)&&i>=0&&i<w*cap.height)||
+     new Set(data.disabled).size!==data.disabled.length)
+    throw Error('Invalid disabled-pixel mask');
+  if(!Array.isArray(data.expressions.slots)||data.expressions.slots.length!==4)
+    throw Error('Expected four expression presets');
+  for(let i=0;i<4;i++){
+    const p=data.expressions.slots[i];
+    if(!p||p.slot!==i||!/^[\x20-\x7e]{1,16}$/.test(p.name))throw Error('Invalid preset name or slot');
+    for(const k of expressionKeys){
+      const [lo,hi]=numberRanges[k];
+      if(!Number.isInteger(p[k])||p[k]<lo||p[k]>hi)throw Error('Invalid preset: '+k);
+    }
+  }
+  return {version:1,profile:profile(cap),dimensions:{width:w,height:cap.height},
+    state:Object.fromEntries(backupStateKeys.map(k=>[k,s[k]])),
+    expressions:{slots:data.expressions.slots.map(p=>({slot:p.slot,name:p.name,
+      ...Object.fromEntries(expressionKeys.map(k=>[k,p[k]]))}))},
+    artwork:data.artwork.slice(),disabled:data.disabled.slice()};
+}
+async function captureBackup(){
+  const s=await api('state'),cap=await api('capabilities');
+  const [artwork,disabled,expressions]=await Promise.all([
+    api('custom'),api('disabled'),api('expressions')]);
+  return validateBackup({version:1,profile:profile(cap),
+    dimensions:{width:cap.width,height:cap.height},state:s,artwork,disabled,expressions},cap);
+}
+function downloadBackup(data,name){
+  const a=document.createElement('a');
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function applyBackup(data){
+  const old=await api('state');
+  if(old.panels!==data.state.panels)await api('state',{panels:data.state.panels});
+  for(const slot of data.expressions.slots)await api('expressions',slot);
+  await api('custom',data.artwork);
+  await api('disabled',data.disabled);
+  const {message,textSpeed,textRepeat,textActive,...settings}=data.state;
+  await api('state',settings); // artwork upload selects custom; restore requested face last
+  await api('text',{message,speed:textSpeed,repeat:textRepeat,active:textActive});
+  await api('save',{});
+}
+$('backupExport').onclick=()=>action(async()=>{
+  try{
+    downloadBackup(await captureBackup(),'muzzle-motion-backup.json');
+    $('backupStatus').textContent='Full backup downloaded (no Wi-Fi credentials).';
+  }catch(e){$('backupStatus').textContent='Export failed: '+e.message;throw e}
+});
+$('backupImport').onchange=()=>action(async()=>{
+  const file=$('backupImport').files?.[0];
+  if(!file)return;
+  try{
+    if(file.size>200000)throw Error('Backup exceeds 200 KB');
+    const data=validateBackup(JSON.parse(await file.text()),await api('capabilities'));
+    if(!confirm('Import will replace settings, four expression presets, artwork and mask. Continue?'))return;
+    const before=await captureBackup();
+    downloadBackup(before,'muzzle-motion-before-import.json');
+    try{await applyBackup(data)}
+    catch(e){
+      try{await applyBackup(before)}
+      catch(rollback){throw Error('Restore failed and rollback was incomplete. Use the pre-import backup: '+rollback.message)}
+      throw Error('Restore failed; previous settings were reapplied: '+e.message);
+    }
+    $('backupStatus').textContent='Backup restored. Verify the preview and panel.';
+    ready=false;
+  }catch(e){$('backupStatus').textContent='Import failed: '+e.message;throw e}
+  finally{$('backupImport').value=''}
+}).then(()=>{if(!ready)init()});
 drawPixels();drawPreview();init();previewLoop();
 setInterval(()=>{if(!document.hidden){if(ready)refresh();else init()}},3000);
 </script>

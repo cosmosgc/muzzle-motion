@@ -3,6 +3,7 @@
 #include "../include/FaceSimulation.h"
 #include "../include/FaceSimulation/Effects.h"
 #include "../include/AudioSpectrum.h"
+#include "../include/AudioTuning.h"
 #include "../include/TextScroller.h"
 #include <assert.h>
 #include <stdio.h>
@@ -72,6 +73,16 @@ int main(int argc, char** argv) {
     last=first;
   }
   assert(steps>=3);
+  Simulation sculpt;
+  settle(sculpt,Neutral);
+  float customPose[ParameterCount]={0.35f,-0.8f,1.0f,0.6f,0,0,0.35f};
+  sculpt.setStyle(1,1);
+  sculpt.update(0.1f,Neutral,1,false,false,0,0,0,customPose);
+  assert(distance(frame(s),frame(sculpt))>1000);
+  assert(audiofx::tuneBand(40,0,0,100,200,72)==80);
+  assert(audiofx::tuneBand(40,0,12,100,200,72)==40);
+  assert(audiofx::tuneBand(0,80,3,100,100,50)==40);
+  assert(audiofx::tuneBand(100,0,0,300,200,0)==100);
   float openEnergy=eyeEnergy(s);
   s.blinkNow();
   s.update(0.075f,Neutral,1,false,false,0,0,0);
