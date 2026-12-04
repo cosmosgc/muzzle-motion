@@ -27,6 +27,27 @@ header('Cache-Control: no-store');
     </header>
     <main class="workspace">
       <aside class="tools">
+        <h2>Face layers</h2>
+        <label><input id="eyesEnabled" type="checkbox" checked> Show eyes layer</label>
+        <label><input id="mouthEnabled" type="checkbox" checked> Show mouth layer</label>
+        <p class="muted">Eyes render above the mouth where they overlap. Each layer keeps its own shapes in every keyframe.</p>
+        <label>Preset to mix <select id="preset">
+          <option value="default">Default (current starter)</option>
+          <option value="happy">Happy</option>
+          <option value="neutral">Neutral</option>
+          <option value="angry">Angry</option>
+          <option value="sad">Sad</option>
+          <option value="sleepy">Sleepy</option>
+          <option value="surprised">Surprised</option>
+          <option value="wink">Wink</option>
+          <option value="heart">Heart</option>
+        </select></label>
+        <div class="buttons">
+          <button id="loadEyes">Load eyes</button>
+          <button id="loadMouth">Load mouth</button>
+        </div>
+        <button id="loadPreset">Replace whole face</button>
+        <p class="muted">Mix eye and mouth presets without replacing the other layer. Replacing the whole face also resets the timeline. All actions can be undone. These are Studio interpretations, not exact device frames.</p>
         <h2>Shape tools</h2>
         <p>Drag a handle to reshape the active keyframe. Double-click an edge to add a point. Changes at a new time create a keyframe automatically.</p>
         <label>Active shape <select id="shape">
@@ -39,19 +60,6 @@ header('Cache-Control: no-store');
           <button id="deletePoint">Delete selected point</button>
         </div>
         <p id="pointInfo" class="muted">Select a control point or double-click an edge.</p>
-        <label>Preset to load <select id="preset">
-          <option value="default">Default (current starter)</option>
-          <option value="happy">Happy</option>
-          <option value="neutral">Neutral</option>
-          <option value="angry">Angry</option>
-          <option value="sad">Sad</option>
-          <option value="sleepy">Sleepy</option>
-          <option value="surprised">Surprised</option>
-          <option value="wink">Wink</option>
-          <option value="heart">Heart</option>
-        </select></label>
-        <button id="loadPreset">Load preset</button>
-        <p class="muted">Default is the original Studio face. Presets are editable Studio interpretations of the built-in moods, not exact device frames. Loading replaces this project; Undo restores it.</p>
         <label>Eye color <input id="eyeColor" type="color"></label>
         <label>Jaw color <input id="mouthColor" type="color"></label>
         <label>Display profile <select id="profile">
@@ -67,7 +75,7 @@ header('Cache-Control: no-store');
       <section class="editor" aria-label="Editable face paths">
         <div class="section-heading"><h2>Vector paths</h2><span>32 × 16 design grid</span></div>
         <canvas id="pathCanvas" width="960" height="480" aria-label="Drag polygon control points to edit face geometry"></canvas>
-        <p class="muted">Eyes and mouth are closed, filled polygons. Edit each eye separately or mirror the left eye across the center. No pupils are added.</p>
+        <p class="muted">Eyes and mouth are independent closed polygons. Hidden layers do not appear in the pixel preview or exported C++ renderer. Both layers currently share this timeline; per-layer loops and effects such as matrix rain are future work.</p>
       </section>
       <aside class="previews">
         <h2>Live LED preview</h2>

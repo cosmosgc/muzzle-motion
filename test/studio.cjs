@@ -7,6 +7,8 @@ const {spawnSync} = require('node:child_process');
 const studio = require('../studio/model.js');
 
 const project = studio.validateProject(studio.createProject());
+assert.equal(project.version,2);
+assert.deepEqual(project.layers,{eyes:{enabled:true},mouth:{enabled:true}});
 assert.deepEqual(studio.createProject(),studio.createProject('default'));
 assert.deepEqual(studio.createProject(),studio.createProject('rounded'),
   'the existing starter face remains the default');
@@ -30,6 +32,43 @@ assert.deepEqual(editing.keyframes[1].shapes.leftEye[3],[4.25,2.75]);
 studio.removePoint(editing,'leftEye',3);
 assert(editing.keyframes.every(frame=>frame.shapes.leftEye.length===8));
 studio.validateProject(editing);
+
+const legacy=studio.clone(project);
+legacy.version=1; delete legacy.layers;
+assert.deepEqual(studio.validateProject(legacy),project,
+  'version 1 projects import with both layers visible');
+const invalidLayer=studio.clone(project);
+invalidLayer.layers.eyes.enabled='yes';
+assert.throws(()=>studio.validateProject(invalidLayer),/layer/);
+const mixed=studio.clone(project);
+studio.ensureKeyframe(mixed,450);
+const originalMouth=mixed.keyframes.map(frame=>studio.clone(frame.shapes.mouth));
+studio.loadLayer(mixed,'eyes','heart');
+assert.deepEqual(mixed.keyframes.map(frame=>frame.shapes.mouth),originalMouth);
+assert.deepEqual(mixed.keyframes[0].shapes.leftEye,
+  studio.createProject('heart').keyframes[0].shapes.leftEye);
+assert(mixed.keyframes.every(frame=>frame.shapes.leftEye.length===10));
+const mixedEyes=mixed.keyframes.map(frame=>studio.clone(frame.shapes.leftEye));
+studio.loadLayer(mixed,'mouth','angry');
+assert.deepEqual(mixed.keyframes.map(frame=>frame.shapes.leftEye),mixedEyes);
+assert.notDeepEqual(mixed.keyframes[0].shapes.mouth,originalMouth[0]);
+assert.equal(mixed.keyframes.length,3,'mixing does not erase animation keyframes');
+assert.equal(mixed.duration,project.duration);
+assert.throws(()=>studio.loadLayer(mixed,'overlay','happy'),/layer/);
+studio.validateProject(mixed);
+const eyesOnly=studio.clone(mixed);
+eyesOnly.layers.mouth.enabled=false;
+const mouthOnly=studio.clone(mixed);
+mouthOnly.layers.eyes.enabled=false;
+const blank=studio.clone(mouthOnly);
+blank.layers.mouth.enabled=false;
+const pixelCount=p=>studio.raster(p,0).bytes.filter(v=>v!==0).length;
+assert(pixelCount(eyesOnly)>0&&pixelCount(mouthOnly)>0);
+assert.equal(pixelCount(blank),0);
+assert(pixelCount(mixed)>pixelCount(eyesOnly));
+assert(pixelCount(mixed)>pixelCount(mouthOnly));
+assert.match(studio.generateCpp(eyesOnly),/MouthEnabled = false/);
+assert.match(studio.generateCpp(mouthOnly),/EyesEnabled = false/);
 
 for(const profile of ['ws16','ws32','hub64','hub128']){
   const {width,height,bytes}=studio.raster(project,0,profile);
@@ -56,7 +95,7 @@ assert.throws(()=>studio.validateProject(invalid),/32×16/);
 const outOfOrder=studio.clone(project);
 outOfOrder.keyframes[1].time=0;
 assert.throws(()=>studio.validateProject(outOfOrder),/keyframe/);
-assert.throws(()=>studio.validateProject({...project,version:2}),/version/);
+assert.throws(()=>studio.validateProject({...project,version:3}),/version/);
 
 const header=studio.generateCpp(project);
 assert.match(header,/inline uint32_t pixelAt\(int x,int y,int width,int height,float timeMs\)/);
@@ -70,6 +109,8 @@ const presetChoices=script.match(/<select id="preset">([\s\S]*?)<\/select>/)[1];
 assert.deepEqual([...presetChoices.matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),
   studio.presets,'preset selector and model stay in sync');
 assert.match(script,/id="loadPreset"/);
+for(const id of ['eyesEnabled','mouthEnabled','loadEyes','loadMouth'])
+  assert.match(script,new RegExp(`id="${id}"`));
 assert.match(fs.readFileSync(path.join(__dirname,'../web-root/studio/index.php'),'utf8'),
   /protogen\/studio\/page\.php/);
 assert.match(fs.readFileSync(path.join(__dirname,'../site/nav.php'),'utf8'),
@@ -110,6 +151,28 @@ if(compiler){
           .map(v=>v.toString(16).padStart(2,'0')).join('');
       });
       assert.deepEqual(cpp,js,'generated C++ must rasterize the same pixels as Studio');
+    }
+    for(const [name,candidate] of [['eyes',eyesOnly],['mouth',mouthOnly]]){
+      const h=path.join(dir,`${name}.h`),cpp=path.join(dir,`${name}.cpp`);
+      fs.writeFileSync(h,studio.generateCpp(candidate));
+      fs.writeFileSync(cpp,`#include "${name}.h"\n#include <stdio.h>\nint main(){`+
+        'printf("%06lx\\n",(unsigned long)muzzle_studio::pixelAt(8,5,32,16,0));'+
+        'printf("%06lx\\n",(unsigned long)muzzle_studio::pixelAt(16,12,32,16,0));}\n');
+      const output=path.join(dir,`${name}${process.platform==='win32'?'.exe':''}`);
+      const result=spawnSync(compiler,['-std=c++11','-Wall','-Wextra','-pedantic',
+        ...(native?[]:['-fsyntax-only']),cpp,...(native?['-o',output]:[])],
+      {encoding:'utf8'});
+      assert.equal(result.status,0,result.stderr||result.stdout);
+      if(native){
+        const actual=spawnSync(output,[],{encoding:'utf8'});
+        assert.equal(actual.status,0,actual.stderr);
+        const bytes=studio.raster(candidate,0).bytes;
+        const expected=[[8,5],[16,12]].map(([x,y])=>
+          Array.from(bytes.slice((y*32+x)*3,(y*32+x)*3+3))
+            .map(v=>v.toString(16).padStart(2,'0')).join(''));
+        assert.deepEqual(actual.stdout.trim().split(/\s+/),expected,
+          `C++ ${name}-only layer preview must match Studio`);
+      }
     }
   }finally{fs.rmSync(dir,{recursive:true,force:true})}
 }

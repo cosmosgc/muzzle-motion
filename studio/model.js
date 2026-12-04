@@ -75,15 +75,23 @@
       second[eyeName].forEach(p => { p[1] = round(p[1] +
         (preset === 'wink' && eyeName === 'rightEye' ? 0.1 : 0.5)); });
     second.mouth.forEach((p, i) => { p[1] = round(p[1] + (i < 12 ? -0.3 : 0.3)); });
-    return {version:1, duration:1800, fps:24, easing:'smooth', loop:true,
+    return {version:2, duration:1800, fps:24, easing:'smooth', loop:true,
       profile:'ws32', colors:{eye:'22d3ee', mouth:'f472b6'},
+      layers:{eyes:{enabled:true},mouth:{enabled:true}},
       keyframes:[{time:0,shapes:first},{time:900,shapes:second}]};
   }
 
   function validateProject(input) {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || input.version !== 1)
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        input.version !== 1 && input.version !== 2)
       throw Error('Unsupported Studio project version');
     const {duration, fps, easing, loop, profile, colors, keyframes} = input;
+    const layers = input.version === 1 ?
+      {eyes:{enabled:true},mouth:{enabled:true}} : input.layers;
+    if (!layers || typeof layers !== 'object' ||
+        typeof layers.eyes?.enabled !== 'boolean' ||
+        typeof layers.mouth?.enabled !== 'boolean')
+      throw Error('Invalid eyes or mouth layer');
     if (!Number.isInteger(duration) || duration < 200 || duration > 12000 ||
         !Number.isInteger(fps) || fps < 5 || fps > 60 ||
         !['linear', 'smooth'].includes(easing) || typeof loop !== 'boolean' ||
@@ -121,9 +129,21 @@
       }
       return {time:frame.time, shapes:cleanShapes};
     });
-    return {version:1,duration,fps,easing,loop,profile,
+    return {version:2,duration,fps,easing,loop,profile,
       colors:{eye:colors.eye.toLowerCase(),mouth:colors.mouth.toLowerCase()},
+      layers:{eyes:{enabled:layers.eyes.enabled},mouth:{enabled:layers.mouth.enabled}},
       keyframes:cleanFrames};
+  }
+
+  function loadLayer(project, layer, preset) {
+    if (!['eyes','mouth'].includes(layer)) throw Error('Unknown face layer');
+    const source = createProject(preset);
+    const namesToLoad = layer === 'eyes' ? names.slice(0,2) : ['mouth'];
+    for (const frame of project.keyframes) {
+      const shapes = sample(source, frame.time * source.duration / project.duration);
+      for (const name of namesToLoad) frame.shapes[name] = shapes[name];
+    }
+    project.layers[layer].enabled = true;
   }
 
   function sample(project, time) {
@@ -197,8 +217,10 @@
       [key,[0,2,4].map(i=>parseInt(project.colors[key].slice(i,i+2),16))]));
     for (let y=0;y<height;y++) for(let x=0;x<width;x++) {
       const px=(x+0.5)*32/width,py=(y+0.5)*16/height;
-      const color=inside(shapes.leftEye,px,py)||inside(shapes.rightEye,px,py) ?
-        colors.eye : inside(shapes.mouth,px,py) ? colors.mouth : null;
+      const color=project.layers.eyes.enabled &&
+        (inside(shapes.leftEye,px,py)||inside(shapes.rightEye,px,py)) ?
+        colors.eye : project.layers.mouth.enabled && inside(shapes.mouth,px,py) ?
+        colors.mouth : null;
       if (color) bytes.set(color,(y*width+x)*3);
     }
     return {width,height,bytes};
@@ -223,6 +245,7 @@ static const int LeftCount = ${lengths[0]}, RightCount = ${lengths[1]}, MouthCou
 static const int FrameCount = ${project.keyframes.length};
 static const float DurationMs = ${cFloat(project.duration)};
 static const uint32_t EyeColor = 0x${project.colors.eye}u, MouthColor = 0x${project.colors.mouth}u;
+static const bool EyesEnabled = ${project.layers.eyes.enabled}, MouthEnabled = ${project.layers.mouth.enabled};
 struct Frame { float time; Point left[LeftCount], right[RightCount], mouth[MouthCount]; };
 static const Frame Frames[FrameCount] = {
 ${frameRows}
@@ -253,8 +276,8 @@ inline uint32_t pixel(float x,float y,float timeMs) {
   points(Frames[a].left,Frames[b].left,left,LeftCount,alpha);
   points(Frames[a].right,Frames[b].right,right,RightCount,alpha);
   points(Frames[a].mouth,Frames[b].mouth,mouth,MouthCount,alpha);
-  if (inside(left,LeftCount,x,y)||inside(right,RightCount,x,y)) return EyeColor;
-  if (inside(mouth,MouthCount,x,y)) return MouthColor;
+  if (EyesEnabled && (inside(left,LeftCount,x,y)||inside(right,RightCount,x,y))) return EyeColor;
+  if (MouthEnabled && inside(mouth,MouthCount,x,y)) return MouthColor;
   return 0;
 }
 inline uint32_t pixelAt(int x,int y,int width,int height,float timeMs) {
@@ -263,6 +286,6 @@ inline uint32_t pixelAt(int x,int y,int width,int height,float timeMs) {
 } // namespace muzzle_studio
 `;
   }
-  return {createProject,validateProject,sample,ensureKeyframe,movePoint,addPoint,
+  return {createProject,validateProject,loadLayer,sample,ensureKeyframe,movePoint,addPoint,
     removePoint,inside,profileSize,raster,generateCpp,clone,names,presets};
 });

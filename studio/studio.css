@@ -26,6 +26,7 @@ p{line-height:1.45}
 .tools>label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px 0}
 .tools>label select{max-width:148px}
 .tools>label:has(input[type=checkbox]){justify-content:flex-start}
+.tools h2:not(:first-child){margin-top:22px}
 .tools button{margin:2px 0}
 .tools>.buttons button{font-size:.9rem}
 .editor{display:flex;flex-direction:column}
@@ -41,6 +42,10 @@ canvas{display:block;background:#050911;width:100%;height:auto;image-rendering:p
 .keyframes{display:flex;flex-wrap:wrap;gap:7px;min-height:38px}
 .keyframes button.active{background:#087e91;border-color:#67e8f9}
 footer{padding:9px 16px;display:flex;justify-content:space-between;gap:12px;font-size:.88rem}
+@media(min-width:1101px){
+  .workspace{height:calc(100vh - 235px);min-height:585px;grid-template-rows:minmax(0,1fr) auto}
+  .tools,.previews,.editor{min-height:0;overflow:auto}
+}
 @media(max-width:1100px){
   .workspace{grid-template-columns:215px minmax(350px,1fr);grid-template-rows:auto auto auto}
   .previews{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;align-content:start}

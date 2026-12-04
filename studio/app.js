@@ -12,6 +12,8 @@
   const led=$('ledCanvas'),ledCtx=led.getContext('2d');
   const contour=$('contourCanvas'),contourCtx=contour.getContext('2d');
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+  const layerFor=name=>name==='mouth'?'mouth':'eyes';
+  const visible=name=>project.layers[layerFor(name)].enabled;
   const message=text=>{$('status').textContent=text};
   const remember=()=>{try{localStorage.setItem(storageKey,JSON.stringify(project))}
     catch{message('Browser storage unavailable. Download the project JSON to keep your work.')}};
@@ -27,6 +29,9 @@
     $('profile').value=project.profile;
     $('eyeColor').value='#'+project.colors.eye;
     $('mouthColor').value='#'+project.colors.mouth;
+    $('eyesEnabled').checked=project.layers.eyes.enabled;
+    $('mouthEnabled').checked=project.layers.mouth.enabled;
+    syncLayerControls();
     $('scrub').max=String(project.duration-1);
     renderKeyframes();
     render();
@@ -57,6 +62,15 @@
       context.lineTo(points[i][0]*scaleX,points[i][1]*scaleY);
     context.closePath();
   }
+  function syncLayerControls(){
+    for(const option of $('shape').options) option.disabled=!visible(option.value);
+    if(!visible($('shape').value)){
+      selected=null;
+      if(project.layers.eyes.enabled)$('shape').value='leftEye';
+      else if(project.layers.mouth.enabled)$('shape').value='mouth';
+    }
+    $('mirrorEye').disabled=!project.layers.eyes.enabled;
+  }
   function drawDesign(shapes){
     const sx=canvas.width/32,sy=canvas.height/16;
     ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -74,12 +88,14 @@
         project.keyframes[0];
       ctx.setLineDash([7,7]);ctx.lineWidth=2;
       for(const frame of [before,after])for(const name of model.names){
+        if(!visible(name))continue;
         shapePath(ctx,frame.shapes[name],sx,sy);
         ctx.strokeStyle=frame===before?'#738395':'#a981ba';ctx.stroke();
       }
       ctx.setLineDash([]);
     }
     for(const name of model.names){
+      if(!visible(name))continue;
       shapePath(ctx,shapes[name],sx,sy);
       const color=name==='mouth'?project.colors.mouth:project.colors.eye;
       ctx.fillStyle='#'+color+'66';
@@ -89,7 +105,7 @@
       ctx.stroke();
     }
     const current=shapes[$('shape').value];
-    for(let i=0;i<current.length;i++){
+    for(let i=0;visible($('shape').value)&&i<current.length;i++){
       const [x,y]=current[i];
       ctx.beginPath();
       ctx.arc(x*sx,y*sy,i===selected?.index&&selected.name===$('shape').value?8:6,
@@ -98,10 +114,11 @@
       ctx.fill();
       ctx.strokeStyle='#0b1420';ctx.lineWidth=2;ctx.stroke();
     }
-    $('pointInfo').textContent=selected?
+    $('pointInfo').textContent=!visible($('shape').value)?
+      'Turn on an eyes or mouth layer to edit it.':selected?
       `${selected.name} · point ${selected.index+1} · (${current[selected.index][0].toFixed(2)}, ${current[selected.index][1].toFixed(2)})`:
       'Select a control point or double-click an edge to add one.';
-    $('deletePoint').disabled=!selected||current.length<=3;
+    $('deletePoint').disabled=!selected||!visible($('shape').value)||current.length<=3;
   }
   function outlinePixels(frame){
     const {width:w,height:h,bytes}=frame,lit=new Uint8Array(w*h);
@@ -177,11 +194,13 @@
   }
   function nearestPoint(x,y,shapes){
     let best=null,distance=0.75*0.75;
-    for(const name of model.names)
+    for(const name of model.names){
+      if(!visible(name))continue;
       shapes[name].forEach(([px,py],index)=>{
         const d=(px-x)**2+(py-y)**2;
         if(d<distance){distance=d;best={name,index}}
       });
+    }
     return best;
   }
   function edgeDistance(px,py,a,b){
@@ -207,7 +226,7 @@
       canvas.setPointerCapture(event.pointerId);
       $('shape').value=selected.name;
     }else{
-      const chosen=model.names.find(name=>model.inside(shapes[name],x,y));
+      const chosen=model.names.find(name=>visible(name)&&model.inside(shapes[name],x,y));
       if(chosen)$('shape').value=chosen;
     }
     render();
@@ -236,6 +255,7 @@
     const [x,y]=position(event),shapes=model.sample(project,time);
     let best=null,distance=0.85;
     for(const name of model.names){
+      if(!visible(name))continue;
       const points=shapes[name];
       for(let i=0;i<points.length;i++){
         const d=edgeDistance(x,y,points[i],points[(i+1)%points.length]);
@@ -255,6 +275,20 @@
   for(const c of [led,contour])c.addEventListener('pointerdown',pointerPixel);
   $('shape').onchange=()=>{selected=null;render()};
   $('grid').onchange=$('onion').onchange=render;
+  for(const [id,layer] of [['eyesEnabled','eyes'],['mouthEnabled','mouth']])
+    $(id).onchange=()=>{
+      saveUndo();stop();
+      project.layers[layer].enabled=$(id).checked;
+      syncLayerControls();render();remember();
+      message(`${layer==='eyes'?'Eyes':'Mouth'} layer ${$(id).checked?'shown':'hidden'}.`);
+    };
+  for(const [id,layer] of [['loadEyes','eyes'],['loadMouth','mouth']])
+    $(id).onclick=()=>{
+      stop();saveUndo();
+      model.loadLayer(project,layer,$('preset').value);
+      selected=null;syncControls();remember();
+      message(`${layer==='eyes'?'Eyes':'Mouth'} layer loaded from ${$('preset').selectedOptions[0].textContent}.`);
+    };
   $('mirrorEye').onclick=()=>{
     stop();saveUndo();
     for(const frame of project.keyframes)
