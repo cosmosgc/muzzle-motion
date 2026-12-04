@@ -267,11 +267,11 @@
       selected=null;render();remember();message('Point removed from every keyframe.')}
     catch(e){undo.pop();message(e.message)}
   };
-  $('loadTemplate').onclick=()=>{
-    if(!confirm('Replace this project with the selected starter shape? Download your project JSON first if needed.'))return;
-    saveUndo();stop();project=model.createProject($('template').value);
+  $('loadPreset').onclick=()=>{
+    if(!confirm('Replace this project with the selected preset? Download your project JSON first if needed.'))return;
+    saveUndo();stop();project=model.createProject($('preset').value);
     time=0;selected=null;selectedPixel=null;
-    syncControls();remember();message('Starter project loaded. Undo is available.');
+    syncControls();remember();message('Preset loaded. Undo is available.');
   };
   for(const [id,key] of [['eyeColor','eye'],['mouthColor','mouth']])
     $(id).onchange=()=>{saveUndo();project.colors[key]=$(id).value.slice(1);render();remember()};

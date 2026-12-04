@@ -7,6 +7,9 @@ const {spawnSync} = require('node:child_process');
 const studio = require('../studio/model.js');
 
 const project = studio.validateProject(studio.createProject());
+assert.deepEqual(studio.createProject(),studio.createProject('default'));
+assert.deepEqual(studio.createProject(),studio.createProject('rounded'),
+  'the existing starter face remains the default');
 assert.equal(project.keyframes.length,2);
 assert.equal(project.keyframes[0].time,0);
 assert.deepEqual(studio.sample(project,1800),studio.sample(project,0));
@@ -33,8 +36,17 @@ for(const profile of ['ws16','ws32','hub64','hub128']){
   assert.equal(bytes.length,width*height*3);
   assert(bytes.some(value=>value!==0),`${profile} should show a face`);
 }
-for(const template of ['sharp','surprised'])
-  studio.validateProject(studio.createProject(template));
+const signatures=new Set();
+for(const name of studio.presets){
+  const preset=studio.validateProject(studio.createProject(name));
+  const frame=studio.raster(preset,0);
+  assert(frame.bytes.some(v=>v!==0),`${name} should produce a face`);
+  signatures.add(Buffer.from(frame.bytes).toString('base64'));
+}
+assert.equal(signatures.size,studio.presets.length,'each mood should have a distinct preview');
+assert.equal(studio.createProject('heart').keyframes[0].shapes.leftEye.length,10);
+assert.deepEqual(studio.createProject('sharp'),studio.createProject('angry'));
+assert.throws(()=>studio.createProject('unknown'),/preset/);
 const broken=studio.clone(project);
 broken.keyframes[1].shapes.rightEye.pop();
 assert.throws(()=>studio.validateProject(broken),/matching/);
@@ -54,6 +66,10 @@ const script=fs.readFileSync(path.join(__dirname,'../studio/page.php'),'utf8');
 assert.match(script,/id="pathCanvas"/);
 assert.match(script,/id="scrub"/);
 assert.match(script,/id="exportCode"/);
+const presetChoices=script.match(/<select id="preset">([\s\S]*?)<\/select>/)[1];
+assert.deepEqual([...presetChoices.matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),
+  studio.presets,'preset selector and model stay in sync');
+assert.match(script,/id="loadPreset"/);
 assert.match(fs.readFileSync(path.join(__dirname,'../web-root/studio/index.php'),'utf8'),
   /protogen\/studio\/page\.php/);
 assert.match(fs.readFileSync(path.join(__dirname,'../site/nav.php'),'utf8'),

@@ -10,6 +10,8 @@
   const round = value => Math.round(value * 1000) / 1000;
   const shape = points => points.map(([x, y]) => [x, y]);
   const mirror = points => points.map(([x, y]) => [32 - x, y]).reverse();
+  const presets = ['default', 'happy', 'neutral', 'angry', 'sad', 'sleepy',
+    'surprised', 'wink', 'heart'];
   const baseEye = shape([[4.8, 4.8], [5.5, 3.7], [7.4, 3.2], [9.6, 3.7],
     [10.4, 4.9], [9.5, 6.6], [7.6, 7.0], [5.5, 6.4]]);
   const baseMouth = shape([[5, 11.4], [7, 11.0], [9, 12.0], [11, 11.2],
@@ -18,14 +20,40 @@
     [23, 13.8], [21, 13.0], [19, 14.0], [17, 13.1], [15, 14.0],
     [13, 13.0], [11, 13.8], [9, 12.8], [7, 13.4], [5, 12.7]]);
 
-  function createProject(preset = 'rounded') {
-    if (!['rounded', 'sharp', 'surprised'].includes(preset)) throw Error('Unknown template');
-    const eye = clone(baseEye), mouth = clone(baseMouth);
-    if (preset === 'sharp') {
-      eye.forEach((p, i) => {
-        p[1] += [0.8, 0.5, 0.1, -0.1, -0.5, -0.8, -0.4, 0.2][i];
+  function createProject(preset = 'default') {
+    // Keep the original template names valid for existing projects/tools.
+    preset = {rounded:'default', sharp:'angry'}[preset] || preset;
+    if (!presets.includes(preset)) throw Error('Unknown Studio preset');
+    let eye = clone(baseEye), mouth = clone(baseMouth);
+    if (preset === 'happy' || preset === 'wink') {
+      eye = shape([[4.8, 5.0], [5.3, 3.8], [7.2, 3.2], [9.5, 3.0],
+        [10.4, 3.8], [9.4, 5.5], [7.4, 6.2], [5.5, 6.0]]);
+      mouth.forEach(p => { p[1] = round(p[1] - 0.15 -
+        0.75 * Math.abs(p[0] - 16) / 11); });
+    }
+    if (preset === 'neutral') {
+      eye.forEach(p => {
+        p[0] = round(7.8 + (p[0] - 7.8) * 0.83);
+        p[1] = round(5.2 + (p[1] - 5.2) * 0.86);
       });
-      mouth.forEach((p, i) => { p[1] += i < 12 ? -0.2 : 0.25; });
+      mouth.forEach(p => { p[1] = round(12.5 + (p[1] - 12.5) * 0.55); });
+    }
+    if (preset === 'angry') {
+      eye = shape([[4.0, 5.3], [5.1, 4.7], [7.1, 4.0], [9.7, 3.4],
+        [10.9, 3.7], [10.0, 5.1], [7.8, 6.0], [5.1, 6.3]]);
+      mouth.forEach((p, i) => {
+        p[1] = round(12.5 + (p[1] - 12.5) * 1.15 + (i < 12 ? -0.1 : 0.1));
+      });
+    }
+    if (preset === 'sad') {
+      eye = shape([[4.7, 3.9], [5.9, 3.4], [7.4, 3.8], [9.5, 4.7],
+        [10.3, 5.3], [9.4, 6.8], [7.4, 6.3], [5.5, 5.8]]);
+      mouth.forEach(p => { p[1] = round(p[1] - 0.45 +
+        0.9 * Math.abs(p[0] - 16) / 11); });
+    }
+    if (preset === 'sleepy') {
+      eye.forEach(p => { p[1] = round(5.1 + (p[1] - 5.1) * 0.32); });
+      mouth.forEach(p => { p[1] = round(12.5 + (p[1] - 12.5) * 0.6); });
     }
     if (preset === 'surprised') {
       eye.forEach(p => { p[0] = round(7.8 + (p[0] - 7.8) * 0.86);
@@ -33,10 +61,19 @@
       mouth.forEach(p => { p[0] = round(16 + (p[0] - 16) * 0.7);
         p[1] = round(12.5 + (p[1] - 12.5) * 1.35); });
     }
+    if (preset === 'heart') {
+      eye = shape([[7.8, 7.2], [5.1, 5.5], [4.7, 4.5], [5.5, 3.5],
+        [6.5, 3.5], [7.8, 4.4], [9.0, 3.5], [10.1, 3.5],
+        [10.9, 4.5], [10.5, 5.5]]);
+      mouth.forEach(p => { p[1] = round(p[1] - 0.4); });
+    }
     const first = {leftEye:eye, rightEye:mirror(eye), mouth};
+    if (preset === 'wink')
+      first.rightEye.forEach(p => { p[1] = round(5.2 + (p[1] - 5.2) * 0.18); });
     const second = clone(first);
     for (const eyeName of names.slice(0, 2))
-      second[eyeName].forEach(p => { p[1] = round(p[1] + 0.5); });
+      second[eyeName].forEach(p => { p[1] = round(p[1] +
+        (preset === 'wink' && eyeName === 'rightEye' ? 0.1 : 0.5)); });
     second.mouth.forEach((p, i) => { p[1] = round(p[1] + (i < 12 ? -0.3 : 0.3)); });
     return {version:1, duration:1800, fps:24, easing:'smooth', loop:true,
       profile:'ws32', colors:{eye:'22d3ee', mouth:'f472b6'},
@@ -227,5 +264,5 @@ inline uint32_t pixelAt(int x,int y,int width,int height,float timeMs) {
 `;
   }
   return {createProject,validateProject,sample,ensureKeyframe,movePoint,addPoint,
-    removePoint,inside,profileSize,raster,generateCpp,clone,names};
+    removePoint,inside,profileSize,raster,generateCpp,clone,names,presets};
 });

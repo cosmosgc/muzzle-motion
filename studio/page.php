@@ -39,12 +39,19 @@ header('Cache-Control: no-store');
           <button id="deletePoint">Delete selected point</button>
         </div>
         <p id="pointInfo" class="muted">Select a control point or double-click an edge.</p>
-        <label>Starter shape <select id="template">
-          <option value="rounded">Rounded neutral</option>
-          <option value="sharp">Sharp / angry</option>
+        <label>Preset to load <select id="preset">
+          <option value="default">Default (current starter)</option>
+          <option value="happy">Happy</option>
+          <option value="neutral">Neutral</option>
+          <option value="angry">Angry</option>
+          <option value="sad">Sad</option>
+          <option value="sleepy">Sleepy</option>
           <option value="surprised">Surprised</option>
+          <option value="wink">Wink</option>
+          <option value="heart">Heart</option>
         </select></label>
-        <button id="loadTemplate">Start from template</button>
+        <button id="loadPreset">Load preset</button>
+        <p class="muted">Default is the original Studio face. Presets are editable Studio interpretations of the built-in moods, not exact device frames. Loading replaces this project; Undo restores it.</p>
         <label>Eye color <input id="eyeColor" type="color"></label>
         <label>Jaw color <input id="mouthColor" type="color"></label>
         <label>Display profile <select id="profile">
