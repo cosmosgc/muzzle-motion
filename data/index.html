@@ -48,6 +48,12 @@ input[type=text]{min-width:0;width:65%;padding:8px}
 .palette{display:flex;flex-wrap:wrap;gap:8px}
 #previewStatus{display:block;text-align:center;margin:8px}
 textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;background:#0a1420;color:#d2f7fc;border:1px solid #547084;border-radius:8px;font:13px/1.5 ui-monospace,monospace;resize:vertical}
+.studio-workspace{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.studio-workspace .editor{margin:0;min-width:0}
+.studio-workspace canvas{width:100%;max-width:400px}
+#pathPreview{cursor:crosshair;touch-action:manipulation}
+#pathLines{min-height:190px}
+@media(max-width:680px){.studio-workspace{grid-template-columns:1fr}}
 </style>
 <header class="hero"><div><span class="eyebrow">Offline ESP32 face controller</span><h1>MUZZLE MOTION</h1><small id="hardware">Connecting…</small></div><span id="connection" class="pill">Connecting</span></header>
 <nav class="tabs" role="tablist" aria-label="Controller sections">
@@ -112,9 +118,23 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
 </section>
 <section data-panel="studio" role="tabpanel" hidden>
   <h2>Procedural face studio</h2>
-  <p class="hint">Design an expression with code-driven eye and jaw shapes. This is not a pixel image editor. The preview below shows the device or simulator's real framebuffer while you adjust the shape.</p>
-  <canvas id="studioPreview" width="256" height="256" aria-label="Live procedural expression preview"></canvas>
-  <small id="studioPreviewStatus" class="hint" role="status">Waiting for live face…</small>
+  <p class="hint">Design a procedural expression. Preview and LED paths below use the same live framebuffer; they are not a separate image or vector renderer.</p>
+  <div class="studio-workspace">
+    <div class="editor">
+      <h3>Live preview</h3>
+      <canvas id="studioPreview" width="256" height="256" aria-label="Live procedural expression preview"></canvas>
+      <small id="studioPreviewStatus" class="hint" role="status">Waiting for live face…</small>
+    </div>
+    <div class="editor">
+      <h3>LED paths</h3>
+      <canvas id="pathPreview" width="256" height="256" aria-label="Lit LED cells and their traced boundary lines"></canvas>
+      <p id="pathSummary" role="status">Waiting for LED paths…</p>
+      <p id="pixelDetail" class="hint">Tap a cell to inspect its logical LED coordinate and color.</p>
+    </div>
+  </div>
+  <p class="hint">Amber lines trace boundaries between lit and unlit logical pixels; colored squares show the RGB cells. Row paths below list contiguous lit pixels. These are derived from the live RGB frame <strong>before physical mirroring/serpentine wiring</strong>, not editable vector paths. Effects, audio, blink, text and masks can change them.</p>
+  <label for="pathLines">Live row paths (x/y pixel coordinates)</label>
+  <textarea id="pathLines" readonly spellcheck="false" aria-label="Live LED row path coordinates"></textarea>
   <div class="editor">
     <h2>Shape and preset</h2>
     <label>Preset slot <select id="expressionSlot"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option></select></label>
@@ -214,9 +234,9 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
 const $=id=>document.getElementById(id);
 let state={},pixels=Array(256).fill('000000'),erase=false,dimensions={width:16,height:16},disabled=new Set(),maskMode=false,lastPixel='',maskBusy=false;
 let deviceFrame=new Uint8Array(256*3),ready=false,initializing=false;
-let capabilitiesInfo={},expressionSlots=[],setupIndex=0,editorTimer=0,nameDraftDirty=false;
+let capabilitiesInfo={},expressionSlots=[],setupIndex=0,editorTimer=0,nameDraftDirty=false,selectedLed=null,activeTab='face';
 const ctx=$('canvas').getContext('2d'),preview=$('preview').getContext('2d'),
-  studioPreview=$('studioPreview').getContext('2d');
+  studioPreview=$('studioPreview').getContext('2d'),pathContext=$('pathPreview').getContext('2d');
 async function api(path,body){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
   try{
@@ -229,12 +249,14 @@ async function api(path,body){
 }
 function status(s){$('status').textContent=s}
 function setTab(name){
+  activeTab=name;
   document.querySelectorAll('[data-tab]').forEach(button=>{
     const selected=button.dataset.tab===name;
     button.setAttribute('aria-selected',String(selected));
     button.classList.toggle('active',selected);
   });
   document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==name);
+  if(name==='studio'&&ready)drawPreview();
 }
 document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>setTab(button.dataset.tab));
 $('openStudio').onclick=()=>setTab('studio');
@@ -293,14 +315,92 @@ function paint(e){
   const x=Math.floor((e.clientX-r.left)*w/r.width),y=Math.floor((e.clientY-r.top)*h/r.height);
   if(x>=0&&x<w&&y>=0&&y<h){pixels[y*w+x]=erase?'000000':$('brush').value.slice(1);drawPixels()}
 }
+function traceLedPaths(frame,w,h){
+  if(frame.length!==w*h*3)throw Error('Frame size mismatch');
+  const lit=new Uint8Array(w*h),runs=[],segments=[];
+  let active=0;
+  for(let y=0;y<h;y++){
+    const row=[];
+    let start=-1;
+    for(let x=0;x<=w;x++){
+      const i=y*w+x,p=i*3;
+      const on=x<w&&(frame[p]!==0||frame[p+1]!==0||frame[p+2]!==0);
+      if(on){lit[i]=1;active++;if(start<0)start=x}
+      else if(start>=0){row.push({start,end:x-1});start=-1}
+    }
+    runs.push(row);
+  }
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x;
+    if(!lit[i])continue;
+    if(y===0||!lit[i-w])segments.push([x,y,x+1,y]);
+    if(x===w-1||!lit[i+1])segments.push([x+1,y,x+1,y+1]);
+    if(y===h-1||!lit[i+w])segments.push([x+1,y+1,x,y+1]);
+    if(x===0||!lit[i-1])segments.push([x,y+1,x,y]);
+  }
+  return {lit,runs,segments,active};
+}
+function drawLedPaths(){
+  const {width:w,height:h}=dimensions,canvas=$('pathPreview');
+  const cw=canvas.width/w,ch=canvas.height/h;
+  const traced=traceLedPaths(deviceFrame,w,h);
+  pathContext.clearRect(0,0,canvas.width,canvas.height);
+  for(let i=0;i<w*h;i++){
+    if(!traced.lit[i])continue;
+    pathContext.fillStyle=`rgba(${deviceFrame[i*3]},${deviceFrame[i*3+1]},${deviceFrame[i*3+2]},0.45)`;
+    pathContext.fillRect(i%w*cw,Math.floor(i/w)*ch,cw,ch);
+  }
+  pathContext.beginPath();
+  pathContext.strokeStyle='#263e50';pathContext.lineWidth=1;
+  for(let x=0;x<=w;x++){pathContext.moveTo(x*cw,0);pathContext.lineTo(x*cw,canvas.height)}
+  for(let y=0;y<=h;y++){pathContext.moveTo(0,y*ch);pathContext.lineTo(canvas.width,y*ch)}
+  pathContext.stroke();
+  pathContext.beginPath();
+  pathContext.strokeStyle='#fbbf24';pathContext.lineWidth=Math.max(1,cw*0.12);
+  for(const [x1,y1,x2,y2] of traced.segments){
+    pathContext.moveTo(x1*cw,y1*ch);
+    pathContext.lineTo(x2*cw,y2*ch);
+  }
+  pathContext.stroke();
+  if(selectedLed&&selectedLed.x<w&&selectedLed.y<h){
+    const {x,y}=selectedLed,i=y*w+x;
+    pathContext.beginPath();
+    pathContext.strokeStyle='#ffffff';pathContext.lineWidth=Math.max(1,cw*0.12);
+    for(const [x1,y1,x2,y2] of [[x,y,x+1,y],[x+1,y,x+1,y+1],
+                                 [x+1,y+1,x,y+1],[x,y+1,x,y]])
+      {pathContext.moveTo(x1*cw,y1*ch);pathContext.lineTo(x2*cw,y2*ch)}
+    pathContext.stroke();
+    const hex=Array.from(deviceFrame.slice(i*3,i*3+3))
+      .map(v=>v.toString(16).padStart(2,'0')).join('');
+    const run=traced.runs[y].find(part=>part.start<=x&&x<=part.end);
+    $('pixelDetail').textContent=`LED (${x}, ${y}): #${hex} · `+
+      (run?`lit row path x=${run.start}..${run.end}`:'off / no row path');
+  }else if(selectedLed){
+    selectedLed=null;$('pixelDetail').textContent='Tap a cell to inspect its logical LED coordinate and color.';
+  }
+  $('pathSummary').textContent=`${traced.active} / ${w*h} lit pixels · ${traced.segments.length} boundary lines`;
+  if(document.activeElement!==$('pathLines'))
+    $('pathLines').value=`// Logical RGB frame ${w} × ${h}; not physical LED wiring\n`+
+      traced.runs.map((row,y)=>`y=${String(y).padStart(2,'0')}: `+
+        (row.length?row.map(({start,end})=>`x=${start}..${end}`).join(', '):'off')).join('\n');
+  return traced;
+}
+$('pathPreview').addEventListener('pointerdown',e=>{
+  const r=$('pathPreview').getBoundingClientRect(),w=dimensions.width,h=dimensions.height;
+  const x=Math.floor((e.clientX-r.left)*w/r.width),y=Math.floor((e.clientY-r.top)*h/r.height);
+  if(x<0||x>=w||y<0||y>=h||!ready)return;
+  selectedLed={x,y};drawLedPaths();
+});
 function drawPreview(){
   const {width:w,height:h}=dimensions,cw=$('preview').width/w,ch=$('preview').height/h;
   for(let i=0;i<w*h;i++){
     const color=`rgb(${deviceFrame[i*3]},${deviceFrame[i*3+1]},${deviceFrame[i*3+2]})`;
     preview.fillStyle=color;
     preview.fillRect(i%w*cw,Math.floor(i/w)*ch,cw,ch);
-    studioPreview.fillStyle=color;
-    studioPreview.fillRect(i%w*cw,Math.floor(i/w)*ch,cw,ch);
+    if(activeTab==='studio'){
+      studioPreview.fillStyle=color;
+      studioPreview.fillRect(i%w*cw,Math.floor(i/w)*ch,cw,ch);
+    }
   }
   if(maskMode){
     preview.strokeStyle='#516275';preview.lineWidth=1;
@@ -314,6 +414,7 @@ function drawPreview(){
       preview.moveTo(x+cw*.75,y+ch*.25);preview.lineTo(x+cw*.25,y+ch*.75);preview.stroke();
     });
   }
+  if(activeTab==='studio')drawLedPaths();
 }
 async function previewLoop(){
   if(ready&&!document.hidden){
@@ -326,6 +427,7 @@ async function previewLoop(){
     }catch(e){
       $('previewStatus').textContent='Preview disconnected: '+e.message;
       $('studioPreviewStatus').textContent='Preview disconnected: '+e.message;
+      $('pathSummary').textContent='Path preview disconnected: '+e.message;
     }
   }
   setTimeout(previewLoop,200);
@@ -338,7 +440,7 @@ async function init(){
     const cap=await api('capabilities');
     capabilitiesInfo=cap;
     dimensions={width:cap.width,height:cap.height};
-    for(const id of ['canvas','preview','studioPreview']){$(id).width=cap.width*16;$(id).height=cap.height*16}
+    for(const id of ['canvas','preview','studioPreview','pathPreview']){$(id).width=cap.width*16;$(id).height=cap.height*16}
     $('hardware').textContent=`${cap.driver.toUpperCase()} ${cap.width} × ${cap.height}`;
     $('sensorInfo').textContent=cap.sensorPin<0?'Sensor not configured · test the reaction from this page':
       `Digital active-low sensor on GPIO${cap.sensorPin} · test the reaction from this page`;
@@ -349,6 +451,8 @@ async function init(){
     const [customFrame,masked]=await Promise.all([api('custom'),api('disabled')]);
     pixels=customFrame;disabled=new Set(masked);updateMaskStatus();drawPixels();
     deviceFrame=new Uint8Array(dimensions.width*dimensions.height*3);
+    selectedLed=null;
+    if(activeTab==='studio')drawLedPaths();
     expressionSlots=(await api('expressions')).slots;
     nameDraftDirty=false;
     renderSetup();

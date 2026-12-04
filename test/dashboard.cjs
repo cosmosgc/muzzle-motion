@@ -170,11 +170,28 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert(calls.some(c=>c.endpoint==='startup'));
 
   // Device pixels, not the unsent red artwork, are used in preview.
+  el('openStudio').onclick();
   await run('previewLoop()');
   assert.equal(el('preview').context.colors.at(-1),'rgb(7,7,7)');
   assert.equal(el('studioPreview').context.colors.at(-1),'rgb(7,7,7)');
+  assert.match(el('pathSummary').textContent,/256 \/ 256 lit pixels · 64 boundary lines/);
+  assert.match(el('pathLines').value,/y=00: x=0\.\.15/);
+  const traced=run('(()=>{const frame=new Uint8Array(4*3*3);'+
+    'frame[(1*4+1)*3]=255;frame[(1*4+2)*3]=255;'+
+    'return traceLedPaths(frame,4,3)})()');
+  assert.equal(traced.active,2);
+  assert.equal(traced.segments.length,6,'two adjacent lit pixels share no interior boundary');
+  assert.equal(traced.runs[1][0].start,1);
+  assert.equal(traced.runs[1][0].end,2);
+  const hubPaths=run('traceLedPaths(new Uint8Array(128*32*3).fill(1),128,32)');
+  assert.equal(hubPaths.active,4096);
+  assert.equal(hubPaths.segments.length,320,'HUB75-sized frame outlines its outer boundary');
+  assert.equal(hubPaths.runs[31][0].end,127);
+  el('pathPreview').onpointerdown({clientX:20,clientY:20});
+  assert.match(el('pixelDetail').textContent,/LED \(1, 1\): #070707 · lit row path x=0\.\.15/);
   frameSize=5;await run('previewLoop()');
   assert.match(el('previewStatus').textContent,/Frame size mismatch/);
+  assert.match(el('pathSummary').textContent,/Path preview disconnected: Frame size mismatch/);
   frameSize=768;
   // Mask writes roll back on errors and cannot race with a second tap.
   el('maskMode').onclick();failMask=true;
@@ -189,6 +206,7 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(state.panels,2);
   assert.equal(run('dimensions.width'),32);
   assert.equal(el('preview').width,512);
+  assert.equal(el('pathPreview').width,512);
   assert.equal(run('pixels.length'),512);
   el('expressionSlot').value='1';el('expressionSlot').onchange();await run('queue');
   assert.equal(state.expressionSlot,1);
