@@ -19,7 +19,7 @@ function siteNav(string $active): string
 {
     $script = (string) ($_SERVER['SCRIPT_NAME'] ?? '/Protogen/index.php');
     $base = preg_replace(
-        '~/(?:protogen/installer/install|(?:hub75|ws2812)/index|index|install)\.php$~',
+        '~/(?:protogen/installer/install|(?:hub75|ws2812|studio)/index|index|install)\.php$~',
         '',
         $script
     );
@@ -29,6 +29,7 @@ function siteNav(string $active): string
         'home' => ['index.php', 'Home'],
         'ws2812' => ['ws2812/', 'WS2812B simulator'],
         'hub75' => ['hub75/', 'HUB75 simulator'],
+        'studio' => ['studio/', 'Face Studio'],
         'installer' => ['install.php', 'ESP32 installer'],
     ];
     $html = '<nav class="site-nav" aria-label="Project navigation">';

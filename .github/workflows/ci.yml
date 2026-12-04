@@ -36,6 +36,8 @@ jobs:
         run: node test/dashboard.cjs
       - name: Test browser display simulators
         run: node test/simulator.cjs
+      - name: Test full-screen Studio and generated C++
+        run: node test/studio.cjs
       - name: Test face simulation and text font
         run: |
           c++ -std=c++11 -Wall -Wextra -pedantic test/simulation.cpp -o simulation-test

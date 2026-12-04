@@ -25,8 +25,12 @@ header('Content-Type: text/html; charset=utf-8');
   <main>
     <header>
       <h1>MUZZLE MOTION</h1>
-      <p>Local display simulators and ESP32 installer</p>
+      <p>Local face editor, display simulators and ESP32 installer</p>
     </header>
+    <section>
+      <h2><a href="studio/">Face Studio</a></h2>
+      <p>Full-screen polygon editor with LED/path previews, keyframe animation, project backup and standalone C++ export. Runs locally in your browser; it does not flash or control the ESP32.</p>
+    </section>
     <section>
       <h2><a href="ws2812/">WS2812B simulator</a></h2>
       <p>Preview one 16×16 matrix or two chained 16×16 matrices (32×16). Try the full controller tools without an ESP32.</p>

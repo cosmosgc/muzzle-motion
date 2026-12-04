@@ -1,0 +1,101 @@
+// Run with: node test/studio.cjs. Tests browser model and generated C++ when c++ is available.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const studio = require('../studio/model.js');
+
+const project = studio.validateProject(studio.createProject());
+assert.equal(project.keyframes.length,2);
+assert.equal(project.keyframes[0].time,0);
+assert.deepEqual(studio.sample(project,1800),studio.sample(project,0));
+const start=studio.sample(project,0).leftEye[0][1];
+const end=studio.sample(project,900).leftEye[0][1];
+assert(Math.abs(studio.sample(project,450).leftEye[0][1]-(start+end)/2)<0.002);
+const still=studio.clone(project);
+still.loop=false;
+assert.deepEqual(studio.sample(still,still.duration),
+  still.keyframes.at(-1).shapes);
+
+const editing=studio.clone(project);
+studio.addPoint(editing,450,'leftEye',2);
+assert.equal(editing.keyframes.length,3);
+assert(editing.keyframes.every(frame=>frame.shapes.leftEye.length===9));
+studio.movePoint(editing,450,'leftEye',3,4.25,2.75);
+assert.deepEqual(editing.keyframes[1].shapes.leftEye[3],[4.25,2.75]);
+studio.removePoint(editing,'leftEye',3);
+assert(editing.keyframes.every(frame=>frame.shapes.leftEye.length===8));
+studio.validateProject(editing);
+
+for(const profile of ['ws16','ws32','hub64','hub128']){
+  const {width,height,bytes}=studio.raster(project,0,profile);
+  assert.equal(bytes.length,width*height*3);
+  assert(bytes.some(value=>value!==0),`${profile} should show a face`);
+}
+for(const template of ['sharp','surprised'])
+  studio.validateProject(studio.createProject(template));
+const broken=studio.clone(project);
+broken.keyframes[1].shapes.rightEye.pop();
+assert.throws(()=>studio.validateProject(broken),/matching/);
+const invalid=studio.clone(project);
+invalid.keyframes[0].shapes.leftEye[0]=[33,4];
+assert.throws(()=>studio.validateProject(invalid),/32×16/);
+const outOfOrder=studio.clone(project);
+outOfOrder.keyframes[1].time=0;
+assert.throws(()=>studio.validateProject(outOfOrder),/keyframe/);
+assert.throws(()=>studio.validateProject({...project,version:2}),/version/);
+
+const header=studio.generateCpp(project);
+assert.match(header,/inline uint32_t pixelAt\(int x,int y,int width,int height,float timeMs\)/);
+assert.match(header,/static const Frame Frames\[FrameCount\]/);
+assert.match(header,/EyeColor = 0x22d3eeu/);
+const script=fs.readFileSync(path.join(__dirname,'../studio/page.php'),'utf8');
+assert.match(script,/id="pathCanvas"/);
+assert.match(script,/id="scrub"/);
+assert.match(script,/id="exportCode"/);
+assert.match(fs.readFileSync(path.join(__dirname,'../web-root/studio/index.php'),'utf8'),
+  /protogen\/studio\/page\.php/);
+assert.match(fs.readFileSync(path.join(__dirname,'../site/nav.php'),'utf8'),
+  /'studio' => \['studio\/'/);
+
+const native=spawnSync('c++',['--version'],{encoding:'utf8'}).status===0;
+const embedded=path.join(os.homedir(),'.platformio','packages','toolchain-xtensa-esp32',
+  'bin',process.platform==='win32'?'xtensa-esp32-elf-g++.exe':'xtensa-esp32-elf-g++');
+const compiler=native?'c++':fs.existsSync(embedded)?embedded:null;
+if(compiler){
+  const base=process.env.LOCALAPPDATA ?
+    path.join(process.env.LOCALAPPDATA,'Temp','opencode') : os.tmpdir();
+  const dir=fs.mkdtempSync(path.join(base,'muzzle-studio-'));
+  try{
+    fs.writeFileSync(path.join(dir,'face.h'),header);
+    const cases=[
+      [8,5,32,16,0],[24,5,32,16,0],[16,12,32,16,0],
+      [8,5,32,16,450],[16,12,32,16,900],[4,3,16,16,400],
+      [20,10,64,32,1200]
+    ];
+    const source='#include "face.h"\n#include <stdio.h>\nint main(){\n'+
+      cases.map(([x,y,w,h,t])=>`printf("%06lx\\n",(unsigned long)muzzle_studio::pixelAt(${x},${y},${w},${h},${t}.0f));`).join('\n')+
+      '\n}\n';
+    fs.writeFileSync(path.join(dir,'main.cpp'),source);
+    const exe=path.join(dir,process.platform==='win32'?'studio-test.exe':'studio-test');
+    const build=spawnSync(compiler,['-std=c++11','-Wall','-Wextra','-pedantic',
+      ...(native?[]:['-fsyntax-only']),path.join(dir,'main.cpp'),
+      ...(native?['-o',exe]:[])],{encoding:'utf8'});
+    assert.equal(build.status,0,build.stderr||build.stdout);
+    if(native){
+      const run=spawnSync(exe,[],{encoding:'utf8'});
+      assert.equal(run.status,0,run.stderr);
+      const cpp=run.stdout.trim().split(/\s+/);
+      const js=cases.map(([x,y,w,h,t])=>{
+        const profile=w===16?'ws16':w===64?'hub64':'ws32';
+        const bytes=studio.raster(project,t,profile).bytes;
+        return Array.from(bytes.slice((y*w+x)*3,(y*w+x)*3+3))
+          .map(v=>v.toString(16).padStart(2,'0')).join('');
+      });
+      assert.deepEqual(cpp,js,'generated C++ must rasterize the same pixels as Studio');
+    }
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+}
+console.log('PASS: Studio shapes, keyframes, profiles, validation, route'+
+  (native?', C++ pixel parity':compiler?', ESP32 C++ syntax':' (C++ compiler unavailable locally)'));
