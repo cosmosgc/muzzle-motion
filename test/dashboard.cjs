@@ -30,7 +30,7 @@ function element(attributes = '') {
   all.push(el);
   return el;
 }
-for(const tag of html.matchAll(/<(?:input|button|canvas|div|p|span|small|output|select|section)\b([^>]*)>/g))element(tag[1]);
+for(const tag of html.matchAll(/<(?:input|button|canvas|div|p|span|small|output|select|section|textarea)\b([^>]*)>/g))element(tag[1]);
 const document = {
   hidden: false, activeElement: null,
   getElementById(id){ assert(elements.has(id), `Missing element ${id}`); return elements.get(id); },
@@ -120,7 +120,12 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   await flush();
   assert.equal(run('ready'),true);
   assert.equal(el('faces').children.length,4);
-  assert.equal(document.querySelectorAll('[data-tab]').length,6);
+  assert.equal(document.querySelectorAll('[data-tab]').length,7);
+  el('openStudio').onclick();
+  assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='studio').hidden,false);
+  assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='face').hidden,true);
+  el('previewExpression').onclick();await run('queue');
+  assert.equal(state.face,'sculpt');
   document.querySelectorAll('[data-tab]').find(b=>b.dataset.tab==='network').onclick();
   assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='network').hidden,false);
   assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='face').hidden,true);
@@ -167,6 +172,7 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   // Device pixels, not the unsent red artwork, are used in preview.
   await run('previewLoop()');
   assert.equal(el('preview').context.colors.at(-1),'rgb(7,7,7)');
+  assert.equal(el('studioPreview').context.colors.at(-1),'rgb(7,7,7)');
   frameSize=5;await run('previewLoop()');
   assert.match(el('previewStatus').textContent,/Frame size mismatch/);
   frameSize=768;
@@ -191,6 +197,27 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   el('expressionName').value='Kite';
   el('saveExpression').onclick();await run('queue');
   assert.equal(expressionSlots[1].name,'Kite');
+  el('expressionName').value='Moon Face';el('expressionName').oninput();
+  await run('refresh()');
+  assert.equal(el('expressionName').value,'Moon Face','polling preserves the draft expression name');
+  el('eyeWing').value='82';el('eyeWing').onchange();await run('queue');
+  el('jawCurve').value='-35';el('jawCurve').onchange();await run('queue');
+  const beforeCode=calls.length;
+  el('generateFaceCode').onclick();
+  const generated=el('faceCode').value;
+  assert.match(generated,/Studio_Moon_FacePose\[ParameterCount\]/);
+  assert.match(generated,/0\.18f\s+\/\/ EyeRoundness/);
+  assert.match(generated,/-0\.35f,\s+\/\/ Smile/);
+  assert.match(generated,/Studio_Moon_FaceWing = 0\.82f/);
+  assert.match(generated,/Studio_Moon_FacePrimary = 0xfbbf24u/);
+  assert.equal(calls.length,beforeCode,'code generation is local, not a firmware upload');
+  el('downloadFaceCode').onclick();
+  assert.equal(await downloaded.at(-1).text(),generated);
+  assert.match(el('codeStatus').textContent,/does not flash/);
+  el('expressionName').value='';el('generateFaceCode').onclick();
+  assert.match(el('codeStatus').textContent,/expression name/);
+  assert.equal(calls.length,beforeCode);
+  el('expressionName').value='Moon Face';
   el('sensitivity').value='140';el('sensitivity').onchange();await run('queue');
   el('bassBoost').value='175';el('bassBoost').onchange();await run('queue');
   el('barPlacement').value='2';el('barPlacement').onchange();await run('queue');
@@ -245,5 +272,5 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   el('faceImport').onchange();await run('queue');
   assert.equal(run('pixels[4]'),'654321');
   assert.equal(calls.length,beforeFaceImport,'legacy drawing import is local until sent');
-  console.log('PASS: navigation, expression presets, audio tuning, setup wizard, backup/restore/rollback, mask recovery');
+  console.log('PASS: Studio preview/code generation, expression presets, audio tuning, setup wizard, backup/restore/rollback, mask recovery');
 })().catch(e=>{console.error(e);process.exitCode=1;});
