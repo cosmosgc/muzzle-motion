@@ -2,6 +2,7 @@
 // Or: c++ -std=c++11 test/simulation.cpp -o simulation-test
 #include "../include/FaceSimulation.h"
 #include "../include/FaceSimulation/Effects.h"
+#include "../include/FaceSimulation/MatrixRain.h"
 #include "../include/AudioSpectrum.h"
 #include "../include/AudioTuning.h"
 #include "../include/TextScroller.h"
@@ -58,6 +59,38 @@ int main(int argc, char** argv) {
   assert(distance(neutral,intermediate)<distance(neutral,angry)*0.5f);
   assert(distance(intermediate,angry)>100);
   settle(s,Neutral);
+  Simulation pairedEyes,pairedMouth;
+  pairedEyes.seed(4821);pairedMouth.seed(4821);
+  for (Mood mood : {Happy,Neutral,Angry,Sad,Sleepy,Surprised,Wink,Heart}) {
+    for(int tick=0;tick<100;++tick) {
+      pairedEyes.update(0.033f,mood,1,true,true,0,0,650);
+      pairedMouth.update(0.033f,mood,1,true,true,0,0,650);
+    }
+    for(int y=0;y<16;++y)for(int x=0;x<32;++x) {
+      Color old=pairedEyes.pixel(x,y,32,16,primary,accent,true,true);
+      Color split=pairedEyes.pixelLayers(x,y,32,16,pairedMouth,
+                                         primary,accent,true,true);
+      assert(old.r==split.r && old.g==split.g && old.b==split.b);
+    }
+  }
+  Simulation separateMouth;
+  settle(separateMouth,Angry);
+  Color ordinaryJaw=s.pixel(16,12,32,16,primary,accent,true,false);
+  assert(s.pixelLayers(16,12,32,16,s,primary,accent,true,false).r==ordinaryJaw.r);
+  float jawDifference=0,eyeDifference=0;
+  for(int y=0;y<16;++y)for(int x=0;x<32;++x) {
+    Color original=s.pixel(x,y,32,16,primary,accent,true,false);
+    Color mixed=s.pixelLayers(x,y,32,16,separateMouth,primary,accent,true,false);
+    if(y>9)jawDifference+=fabsf(original.r-mixed.r);
+    if(y<9)eyeDifference+=fabsf(original.r-mixed.r);
+  }
+  assert(jawDifference>100 && eyeDifference<0.01f);
+  MatrixRain rainA,rainB;
+  rainA.reset(128,123);rainB.reset(128,123);
+  for(int tick=0;tick<200;++tick){rainA.advance(33,32);rainB.advance(33,32);}
+  for(int y=0;y<32;++y)for(int x=0;x<128;++x)
+    assert(rainA.strength(x,y)==rainB.strength(x,y));
+  assert(rainA.strength(128,5)==0 && rainA.strength(-1,5)==0);
   settle(s,Neutral,1,-1);
   assert(distance(neutral,frame(s))>1000); // manual gaze moves the entire visor shape
   settle(s,Neutral);

@@ -22,7 +22,7 @@ header('Cache-Control: no-store');
         <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
         <button id="saveProject">Download project JSON</button>
         <label class="file-button">Open project JSON <input id="openProject" type="file" accept=".json,application/json"></label>
-        <button id="exportCode" class="accent">Download C++ renderer</button>
+        <button id="exportCode">Download C++ renderer (advanced)</button>
       </div>
     </header>
     <main class="workspace">
@@ -71,6 +71,7 @@ header('Cache-Control: no-store');
         <label><input id="grid" type="checkbox" checked> Show design grid</label>
         <label><input id="onion" type="checkbox"> Onion-skin adjacent keyframes</label>
         <p class="muted">Coordinates always use a 32×16 design space. The pixel preview samples it at the chosen display size; HUB75 is a software preview, not hardware validation.</p>
+        <p id="deviceCompatibility" class="muted" role="status"></p>
       </aside>
       <section class="editor" aria-label="Editable face paths">
         <div class="section-heading"><h2>Vector paths</h2><span>32 × 16 design grid</span></div>
@@ -100,7 +101,7 @@ header('Cache-Control: no-store');
         <div id="keyframes" class="keyframes" aria-label="Animation keyframes"></div>
       </section>
     </main>
-    <footer><span id="status" role="status">Ready. Drag points or press Play.</span><span>Browser-only editor · export C++ to integrate in firmware</span></footer>
+    <footer><span id="status" role="status">Ready. Drag points or press Play.</span><span>Download project JSON → device controller Studio tab → Validate &amp; upload → Show uploaded face. No auto-flash.</span></footer>
   </div>
   <script src="../protogen/studio/model.js"></script>
   <script src="../protogen/studio/app.js"></script>

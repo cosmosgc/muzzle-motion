@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '../data/index.html'), 'utf8');
 const script = html.split('<script>')[1].split('</script>')[0];
+const studioModel=require('../studio/model.js');
 const elements = new Map(), all = [], calls = [], timers = [];
 function element(attributes = '') {
   const attrs = Object.fromEntries([...attributes.matchAll(/([\w-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
@@ -47,7 +48,9 @@ const state = {
   blink:true,blackout:false,reactions:true,textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false,
   panels:1,layout:0,aaMode:1,aaThreshold:0,shader:0,audioMode:0,demoLevel:0,
   sensitivity:100,bassBoost:100,smoothing:72,barPlacement:0,expressionSlot:0,
-  eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65
+  eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65,
+  eyeMood:'follow',mouthMood:'follow',eyeSpeed:100,mouthSpeed:100,
+  overlay:'none',overlaySpeed:100,studioLoaded:false,studioCompatible:false
 };
 let failMask = false, failCustomOnce = false, frameSize = 768;
 let custom = Array(256).fill('ff0000'), masked = [];
@@ -71,7 +74,7 @@ const sandbox = vm.createContext({
       return {ok:false,text:async()=> 'Storage failed'};
     }
     let data;
-    if(endpoint==='capabilities') data={width:16*state.panels,height:16,panelWidth:16,driver:'ws2812b',sensorPin:-1,expressions:['happy','neutral','custom','sculpt']};
+    if(endpoint==='capabilities') data={width:16*state.panels,height:16,panelWidth:16,driver:'ws2812b',sensorPin:-1,studioVersion:2,studioMaxFrames:4,studioMaxEyePoints:16,studioMaxMouthPoints:32,expressions:['happy','neutral','custom','sculpt','studio']};
     else if(endpoint==='state'){
       if(body?.expressionSlot!==undefined&&body.expressionSlot!==state.expressionSlot)
         Object.assign(state,expressionSlots[body.expressionSlot]);
@@ -98,6 +101,10 @@ const sandbox = vm.createContext({
       if(body)expressionSlots[body.slot]=body;
       data={slots:expressionSlots};
     }
+    else if(endpoint==='studio'){
+      if(body)state.studioLoaded=state.studioCompatible=true;
+      data=body??studioModel.createProject();
+    }
     else if(endpoint==='text'){
       if(body.message!==undefined)state.message=body.message;
       if(body.speed!==undefined)state.textSpeed=body.speed;
@@ -119,7 +126,7 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
 (async()=>{
   await flush();
   assert.equal(run('ready'),true);
-  assert.equal(el('faces').children.length,4);
+  assert.equal(el('faces').children.length,5);
   assert.equal(document.querySelectorAll('[data-tab]').length,7);
   el('openStudio').onclick();
   assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='studio').hidden,false);
@@ -168,6 +175,14 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(state.audioMode,4);
   el('startup').onclick();await run('queue');
   assert(calls.some(c=>c.endpoint==='startup'));
+  el('eyeMood').value='angry';el('eyeMood').onchange();await run('queue');
+  assert.equal(state.eyeMood,'angry');
+  el('mouthMood').value='happy';el('mouthMood').onchange();await run('queue');
+  assert.equal(state.mouthMood,'happy');
+  el('overlay').value='rain';el('overlay').onchange();await run('queue');
+  assert.equal(state.overlay,'rain');
+  el('overlaySpeed').value='175';el('overlaySpeed').onchange();await run('queue');
+  assert.equal(state.overlaySpeed,175);
 
   // Device pixels, not the unsent red artwork, are used in preview.
   el('openStudio').onclick();
@@ -207,6 +222,20 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(run('dimensions.width'),32);
   assert.equal(el('preview').width,512);
   assert.equal(el('pathPreview').width,512);
+  const deviceProject=studioModel.createProject();
+  const contents=JSON.stringify(deviceProject);
+  el('studioFile').files=[{size:contents.length,text:async()=>contents}];
+  const faceBefore=state.face;
+  el('uploadStudio').onclick();await run('queue');
+  assert.equal(calls.filter(c=>c.endpoint==='studio'&&c.body).length,1);
+  assert.equal(state.face,faceBefore,'upload does not activate without explicit selection');
+  assert.equal(state.studioLoaded,true);
+  el('showStudio').onclick();await run('queue');
+  assert.equal(state.face,'studio');
+  const badProject={...deviceProject,keyframes:deviceProject.keyframes.concat(
+    Array.from({length:3},(_,i)=>({...deviceProject.keyframes[0],time:1000+i*100})))};
+  assert.throws(()=>run(`validateStudioUpload(${JSON.stringify(badProject)},capabilitiesInfo)`),
+    /Invalid Studio|keyframe/);
   assert.equal(run('pixels.length'),512);
   el('expressionSlot').value='1';el('expressionSlot').onchange();await run('queue');
   assert.equal(state.expressionSlot,1);

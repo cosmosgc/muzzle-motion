@@ -57,7 +57,8 @@ function renderSimulator(string $kind): void
         '<section data-panel="network" role="tabpanel" hidden><p class="warning">'
         . 'Simulation only: network controls cannot connect to Wi-Fi. '
         . 'Do not enter real credentials here. Passwords are never saved.</p>', $html);
-    $script = '<script src="../protogen/simulator/sim-api.js" data-kind="' . $kind . '"></script>';
+    $script = '<script src="../protogen/studio/model.js"></script>'
+        . '<script src="../protogen/simulator/sim-api.js" data-kind="' . $kind . '"></script>';
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store');
     echo str_replace('<script>', $script . "\n<script>", $html);

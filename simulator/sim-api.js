@@ -4,7 +4,7 @@
   const panelWidth = kind === 'hub75' ? 64 : 16;
   const height = kind === 'hub75' ? 32 : 16;
   const storageKey = 'muzzle-motion-simulator-' + kind;
-  const names = ['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom','sculpt'];
+  const names = ['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom','sculpt','studio'];
   const expressionFields=['eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'];
   const defaultSlots=[
     {slot:0,name:'Visor',eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65},
@@ -24,11 +24,22 @@
     demoLevel:0,sensitivity:100,bassBoost:100,smoothing:72,barPlacement:0,
     expressionSlot:0,eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65,
     autoLook:true,lookX:0,lookY:0,transitionMs:650,
+    eyeMood:'follow',mouthMood:'follow',eyeSpeed:100,mouthSpeed:100,
+    overlay:'none',overlaySpeed:100,studioLoaded:false,studioCompatible:false,
     textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false,diagnostic:'none'
   };
   let saved;
   try { saved=JSON.parse(localStorage.getItem(storageKey)||'null'); } catch { saved=null; }
   let state={...defaults,...(saved?.state||{})};
+  let studioProject=null;
+  try{
+    if(saved?.studioProject&&window.FaceStudioModel)
+      studioProject=window.FaceStudioModel.validateProject(saved.studioProject);
+  }catch{}
+  state.studioLoaded=!!studioProject;
+  state.studioCompatible=!!studioProject &&
+    studioProject.profile===(kind==='hub75'?(state.panels===2?'hub128':'hub64'):
+      (state.panels===2?'ws32':'ws16'));
   let expressionSlots=Array.isArray(saved?.expressionSlots)&&saved.expressionSlots.length===4?
     saved.expressionSlots:defaultSlots.map(s=>({...s}));
   state.panels=state.panels===2?2:1;
@@ -36,7 +47,9 @@
   let artwork=Array.isArray(saved?.artwork)?saved.artwork.slice(0,count()):[];
   let disabled=new Set(Array.isArray(saved?.disabled)?saved.disabled:[]);
   let simulatedSsid=saved?.ssid||'';
-  let pose=targets[0].slice(),gaze=[0,0],gazeTarget=[0,0],head=0;
+  let pose=targets[0].slice(),mouthPose=targets[0].slice(),gaze=[0,0],gazeTarget=[0,0],head=0;
+  let studioEyesClock=0,studioMouthClock=0;
+  let rainHeads=Array(128).fill(0).map((_,i)=>-(i*13%25+1)),rainCarry=0;
   let lastTick=performance.now(),blinkAge=1,nextBlink=3,attention=0,now=lastTick;
   let textPosition=width(),boopUntil=0,diagUntil=0,openingUntil=now+1300;
   let bandValues=Array(16).fill(0),externalBands=Array(16).fill(0),externalAt=0;
@@ -49,7 +62,7 @@
     now<boopUntil?'boop':state.textActive?'text':state.face;
   const stateCopy=()=>({...state,activeFace:activeFace()});
   const persist=()=>localStorage.setItem(storageKey,JSON.stringify({
-    state,artwork,disabled:[...disabled],ssid:simulatedSsid,expressionSlots
+    state,artwork,disabled:[...disabled],ssid:simulatedSsid,expressionSlots,studioProject
   }));
   const glyphs=[
     [14,17,17,31,17,17,17],[30,17,17,30,17,17,30],[14,17,16,16,16,17,14],
@@ -107,16 +120,16 @@
       if(mix(wedge,oval,clamp(pose[7]))>0)
         result=state.multicolor?blend(accent,primary,clamp((outward+4.8)/10)):primary;
     }
-    const mx=x-16,span=11.3-pose[3]*1.7;
+    const mx=x-16,span=11.3-mouthPose[3]*1.7;
     if(Math.abs(mx)<span){
       const corner=Math.abs(mx)/span;
-      const jaw=12.6-pose[1]*(corner-.25)*1.35-gaze[0]*mx*.055;
+      const jaw=12.6-mouthPose[1]*(corner-.25)*1.35-gaze[0]*mx*.055;
       const step=Math.floor((x-4)/2.3);
       const jag=state.face==='sculpt'&&now>=boopUntil?state.jawJag/100:.65;
       const notch=(step%3===0?1.30:step%3===2?-1:0)*jag;
-      const edge=jaw+notch,gap=pose[3]*(1.4+1.4*(1-corner));
+      const edge=jaw+notch,gap=mouthPose[3]*(1.4+1.4*(1-corner));
       const lip=Math.abs(yy-edge)<.68;
-      const fang=step%3===1&&jag>.15&&pose[3]<.65&&Math.abs(yy-edge-1.1)<.52;
+      const fang=step%3===1&&jag>.15&&mouthPose[3]<.65&&Math.abs(yy-edge-1.1)<.52;
       const lower=gap>.4&&corner<.86&&Math.abs(yy-edge-gap)<.55;
       if(lip||fang||lower)
         result=state.multicolor?blend(primary,accent,clamp((x-4)/24)):primary;
@@ -135,8 +148,30 @@
       [state.eyeOpen/100,state.jawCurve/100,state.eyeTilt/100,state.jawOpen/100,
         0,0,.35,1-state.eyeWing/100]:
       targets[Math.min(7,mood)];
+    const eyeTarget=state.eyeMood==='follow'||now<boopUntil?target:
+      targets[Math.max(0,names.indexOf(state.eyeMood))];
+    const mouthTarget=state.mouthMood==='follow'||now<boopUntil?target:
+      targets[Math.max(0,names.indexOf(state.mouthMood))];
     const alpha=state.transitionMs===0?1:1-Math.exp(-dt*3000/state.transitionMs);
-    for(let i=0;i<8;i++)pose[i]=mix(pose[i],target[i],alpha);
+    for(let i=0;i<8;i++){
+      pose[i]=mix(pose[i],eyeTarget[i],alpha);
+      mouthPose[i]=mix(mouthPose[i],mouthTarget[i],alpha);
+    }
+    studioEyesClock+=dt*1000*state.speed*state.eyeSpeed/10000;
+    studioMouthClock+=dt*1000*state.speed*state.mouthSpeed/10000;
+    if(studioProject?.loop){
+      studioEyesClock%=studioProject.duration;
+      studioMouthClock%=studioProject.duration;
+    }
+    if(state.overlay==='rain'){
+      rainCarry+=dt*1000*state.overlaySpeed/100;
+      while(rainCarry>=85){
+        rainCarry-=85;
+        for(let x=0;x<width();x++){
+          if(++rainHeads[x]>height+7)rainHeads[x]=-(x*13+Math.floor(now/85)*7)%(height+12)-1;
+        }
+      }
+    }
     if(state.autoLook){
       attention-=dt*state.speed/100;
       if(attention<=0){
@@ -202,7 +237,13 @@
   function frame(){
     tick();bandLevels();
     const w=width(),n=count(),bytes=new Uint8Array(n*3);
-    const primary=rgb(state.color),accent=rgb(state.accent),samples=state.aaMode?3:1;
+    const primary=rgb(state.color),accent=rgb(state.accent);
+    const model=window.FaceStudioModel,studioActive=!!studioProject&&state.face==='studio'&&now>=boopUntil;
+    const samples=studioActive?1:state.aaMode?3:1;
+    const eyeShapes=studioActive?model.sample(studioProject,studioEyesClock):null;
+    const mouthShapes=studioActive?model.sample(studioProject,studioMouthClock):null;
+    const studioEye=studioActive?rgb(studioProject.colors.eye):null;
+    const studioMouth=studioActive?rgb(studioProject.colors.mouth):null;
     for(let y=0;y<height;y++)for(let x=0;x<w;x++){
       const i=y*w+x;
       let c=[0,0,0];
@@ -218,11 +259,20 @@
           }else if(state.diagnostic==='rgb'){
             c=[[255,0,0],[0,255,0],[0,0,255]][Math.floor(now/750)%3];
           }
-        }else if(now<boopUntil||!state.textActive&&state.face!=='custom'){
+        }else if(now<boopUntil||state.face!=='custom'){
           for(let sy=0;sy<samples;sy++)for(let sx=0;sx<samples;sx++){
             let visorX=(x+(sx+.5)/samples)*(state.panels===1&&state.layout?16:32)/w+
               (state.panels===1&&state.layout===2?16:0);
-            const p=sample(visorX,(y+(sy+.5)/samples)*16/height,primary,accent);
+            const visorY=(y+(sy+.5)/samples)*16/height;
+            let p;
+            if(studioActive){
+              p=[0,0,0];
+              if(studioProject.layers.eyes.enabled&&
+                (model.inside(eyeShapes.leftEye,visorX,visorY)||
+                 model.inside(eyeShapes.rightEye,visorX,visorY)))p=studioEye;
+              if(studioProject.layers.mouth.enabled&&
+                 model.inside(mouthShapes.mouth,visorX,visorY))p=studioMouth;
+            }else p=sample(visorX,visorY,primary,accent);
             c=c.map((v,k)=>v+p[k]/(samples*samples));
           }
           if(state.aaMode&&Math.max(...c)/255<=state.aaThreshold/100)c=[0,0,0];
@@ -231,12 +281,20 @@
             if(cov)c=c.map(v=>v/cov);
           }
           c=effect(c,x,y);
-        }else if(state.textActive){
-          const coverage=textCoverage(x,y-Math.floor((height-7)/2));
-          c=blend(primary,state.multicolor?accent:primary,x/(w-1)).map(v=>v*coverage);
-          c=effect(c,x,y);
         }else c=rgb(artwork[i]||'000000');
-        if(state.audioMode){
+        if(state.overlay==='rain'&&state.diagnostic==='none'){
+          const trail=rainHeads[x]-y;
+          if(trail>=0&&trail<=6){
+            const alpha=(trail===0?230:140-trail*20)/255;
+            c=blend(c,trail===0?[170,255,190]:[0,190,75],alpha);
+          }
+        }
+        if(state.textActive&&state.diagnostic==='none'&&now>=boopUntil){
+          const coverage=textCoverage(x,y-Math.floor((height-7)/2));
+          if(coverage>0)c=blend(c,effect(state.multicolor?
+            blend(primary,accent,x/(w-1)):primary,x,y),coverage);
+        }
+        if(state.audioMode&&state.diagnostic==='none'){
           const bar=Math.ceil(bandValues[Math.floor(x*16/w)]*(height/2)/100);
           const fromBottom=height-1-y,fromTop=y;
           if((state.barPlacement!==1&&fromBottom<bar)||
@@ -246,12 +304,12 @@
             c=distance<4?[30,220,240]:[255,80,140];
           }
         }
-        if(now<openingUntil){
+        if(now<openingUntil&&state.diagnostic==='none'){
           const progress=clamp(1-(openingUntil-now)/1300);
           if(Math.abs(x+.5-w/2)>progress*w/2||Math.abs(y+.5-height/2)>progress*height/2)c=[0,0,0];
         }
       }
-      if(disabled.has(i))c=[0,0,0];
+      if(disabled.has(i)&&!state.blackout&&state.diagnostic==='none')c=[0,0,0];
       for(let channel=0;channel<3;channel++)bytes[i*3+channel]=clamp(Math.round(c[channel]),0,255);
     }
     return bytes;
@@ -272,17 +330,28 @@
       case 'capabilities':return reply({width:width(),height,
         driver:kind==='hub75'?'hub75 (browser preview)':'ws2812b (browser preview)',
         panelWidth,maxPanels:2,sensorPin:-1,expressions:names,frameFormat:'rgb888',
-        audioBands:16,renderer:'procedural-2d'});
+         audioBands:16,renderer:'procedural-2d',studioVersion:2,
+         studioMaxFrames:4,studioMaxEyePoints:16,studioMaxMouthPoints:32});
       case 'state':
         if(post){
           if(!payload||Array.isArray(payload)||typeof payload!=='object')return failure('Invalid state');
           if(payload.panels!==undefined&&![1,2].includes(payload.panels))return failure('Invalid panels');
           if(payload.face!==undefined&&!names.includes(payload.face))return failure('Invalid face');
+          if(payload.face==='studio'&&(!studioProject||
+             studioProject.profile!==(kind==='hub75'?
+               (state.panels===2?'hub128':'hub64'):(state.panels===2?'ws32':'ws16'))||
+             payload.panels!==undefined&&payload.panels!==state.panels))
+            return failure('Upload a Studio project for the current display profile first');
           if(payload.audioMode!==undefined&&(payload.audioMode<0||payload.audioMode>4))return failure('Invalid audio mode');
+          if(['eyeMood','mouthMood'].some(key=>payload[key]!==undefined&&
+             payload[key]!=='follow'&&!names.slice(0,8).includes(payload[key]))||
+             payload.overlay!==undefined&&!['none','rain'].includes(payload.overlay))
+            return failure('Invalid face layer or overlay');
           const ranges={sensitivity:[25,300],bassBoost:[0,200],smoothing:[0,95],
             barPlacement:[0,2],expressionSlot:[0,3],eyeOpen:[10,140],
             eyeTilt:[-100,100],eyeWing:[0,100],jawCurve:[-100,100],
-            jawOpen:[0,100],jawJag:[0,100]};
+            jawOpen:[0,100],jawJag:[0,100],eyeSpeed:[25,300],
+            mouthSpeed:[25,300],overlaySpeed:[25,300]};
           if(Object.entries(ranges).some(([k,[lo,hi]])=>payload[k]!==undefined&&
              (!Number.isInteger(payload[k])||payload[k]<lo||payload[k]>hi)))
             return failure('Invalid audio or expression setting');
@@ -290,13 +359,36 @@
           if(payload.expressionSlot!==undefined&&payload.expressionSlot!==state.expressionSlot)
             Object.assign(state,Object.fromEntries(expressionFields.map(k=>
               [k,expressionSlots[payload.expressionSlot][k]])));
+          if(payload.face==='studio'&&state.face!=='studio')studioEyesClock=studioMouthClock=0;
           Object.assign(state,payload);
+          state.studioLoaded=!!studioProject;
+          state.studioCompatible=!!studioProject &&
+            studioProject.profile===(kind==='hub75'?(state.panels===2?'hub128':'hub64'):
+              (state.panels===2?'ws32':'ws16'));
           if(payload.face!==undefined){state.textActive=false;state.diagnostic='none';boopUntil=0}
           if(resized){textPosition=width();artwork.length=count();disabled=new Set([...disabled].filter(i=>i<count()))}
         }
         return reply(stateCopy());
+      case 'studio':
+        if(post){
+          const expected=kind==='hub75'?(width()===128?'hub128':'hub64'):
+            (width()===32?'ws32':'ws16');
+          try{
+            if(!window.FaceStudioModel||options.body.length>8192||
+               payload?.version!==2||payload.profile!==expected||
+               payload.keyframes?.length>4||
+               payload.keyframes?.some(f=>f.shapes.leftEye.length>16||
+                 f.shapes.rightEye.length>16||f.shapes.mouth.length>32))
+              return failure('Invalid Studio v2 project or display profile');
+            studioProject=window.FaceStudioModel.validateProject(payload);
+          }catch{return failure('Invalid Studio project')}
+          state.studioLoaded=state.studioCompatible=true;
+          studioEyesClock=studioMouthClock=0;
+        }
+        return studioProject?reply(studioProject):failure('No Studio project uploaded',404);
       case 'status':return reply({ip:'browser simulation',fps:30,renderMs:0,
-        uptimeMs:Math.floor(now),freeHeap:0,clients:1,sensorActive:false,
+         uptimeMs:Math.floor(now),freeHeap:0,clients:1,sensorActive:false,
+         minFreeHeap:0,studioLoaded:!!studioProject,
         audioLevel:Math.max(...bandValues)/100,phoneMicActive:!!microphone});
       case 'network':
         if(post){

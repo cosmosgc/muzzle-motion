@@ -4,11 +4,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const code = fs.readFileSync(path.join(__dirname, '../simulator/sim-api.js'), 'utf8');
+const studio=require('../studio/model.js');
 
 async function check(kind, panelWidth, height) {
   const store = new Map();
   let time = 2000;
-  const window = {fetch: () => { throw Error('Simulator must not call the real API'); }};
+  const window = {FaceStudioModel:studio,
+    fetch: () => { throw Error('Simulator must not call the real API'); }};
   const context = vm.createContext({
     window, Response, Uint8Array, Math, performance: {now: () => time},
     localStorage: {
@@ -60,6 +62,11 @@ async function check(kind, panelWidth, height) {
   response = await post('diagnostics', {mode:'corners'});
   assert.equal(response.status, 200);
   assert.equal((await get('state')).activeFace, 'diagnostic');
+  const diagnosticFrame=new Uint8Array(await frame());
+  assert.equal(diagnosticFrame[0],255,'diagnostics override masked pixels and audio');
+  await post('state',{blackout:true});
+  assert(new Uint8Array(await frame()).every(v=>v===0),'blackout is the final override');
+  await post('state',{blackout:false});
   response = await post('text', {message:'HELLO',active:true});
   assert.equal(response.status, 200);
   assert.equal((await get('state')).activeFace, 'text');
@@ -114,6 +121,29 @@ async function check(kind, panelWidth, height) {
   }
   for(const route of ['blink','boop','startup'])
     assert.equal((await post(route, {})).status, 200);
+  const previous=(await get('state')).face;
+  const project=studio.createProject();
+  project.profile=kind==='hub75'?'hub128':'ws32';
+  assert.equal((await post('studio',{...project,version:3})).status,400);
+  assert.equal((await post('studio',project)).status,200);
+  const rejected=studio.clone(project);
+  rejected.profile=kind==='hub75'?'ws32':'hub128';
+  assert.equal((await post('studio',rejected)).status,400);
+  assert.equal((await get('studio')).profile,project.profile,
+    'invalid upload retains the previously active project');
+  assert.equal((await get('state')).face,previous,'upload is not automatic activation');
+  await post('state',{face:'studio',overlay:'none',audioMode:0,blackout:false});
+  time+=2000;
+  const both=new Uint8Array(await frame());
+  const noEyes=studio.clone(project);noEyes.layers.eyes.enabled=false;
+  assert.equal((await post('studio',noEyes)).status,200);
+  const onlyMouth=new Uint8Array(await frame());
+  assert(both.some((value,i)=>value!==onlyMouth[i]),
+    'eye layer toggle changes Studio device-frame preview');
+  await post('state',{overlay:'rain'});
+  time+=200;
+  const rain=new Uint8Array(await frame());
+  assert(rain.some((value,i)=>value!==onlyMouth[i]),'procedural rain modifies output');
 }
 
 (async () => {

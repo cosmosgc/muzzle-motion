@@ -15,6 +15,8 @@
 #include "AudioTuning.h"
 #include "FaceSimulation.h"
 #include "FaceSimulation/Effects.h"
+#include "FaceSimulation/MatrixRain.h"
+#include "FaceSimulation/StudioUpload.h"
 #include "TextScroller.h"
 
 // Set to a free, safely wired GPIO for an active-low digital proximity sensor.
@@ -41,12 +43,20 @@ Preferences prefs;
 CRGB pixels[MAX_COUNT], custom[MAX_COUNT];
 CRGB sceneFrame[MAX_COUNT] = {}, transitionFrame[MAX_COUNT] = {};
 facefx::Simulation simulation;
+facefx::Simulation mouthSimulation;
+facefx::MatrixRain rain;
+facefx::studio::Project studioProject = {};
+facefx::studio::Prepared studioFrame = {};
+bool studioLoaded = false;
+float eyesClockMs = 0, mouthClockMs = 0;
 facefx::Color smoothPrimary(34,211,238), smoothAccent(244,114,182);
 uint8_t disabledPixels[MAX_COUNT / 8] = {};
 String face = "happy", color = "22d3ee", diagnostic = "none";
 String accent = "f472b6", message = "HELLO!";
 int brightness = 20, speed = 100;
 int transitionMs = 650, textSpeed = 12;
+int eyePreset = -1, mouthPreset = -1, eyeSpeed = 100, mouthSpeed = 100;
+int overlayMode = 0, overlaySpeed = 100;
 bool autoLook = true, multicolor = true, antialias = true, mirrorX = true;
 int panels = 1, layout = 0, aaMode = 1, aaThreshold = 0, shader = 0, audioMode = 0;
 int demoLevel = 0;
@@ -89,9 +99,43 @@ float measuredFps = 0;
 uint32_t reactionStart = 0, manualStart = 0, lastBoop = 0, diagnosticStart = 0;
 bool reacting = false, manualHold = false, boopSeen = false, sensorLow = false, sensorLatched = false;
 uint32_t sensorChanged = 0;
-const char* names[] = {"happy", "neutral", "angry", "sad", "sleepy", "surprised", "wink", "heart", "custom", "sculpt"};
+const char* names[] = {"happy", "neutral", "angry", "sad", "sleepy", "surprised", "wink", "heart", "custom", "sculpt", "studio"};
 int width() { return display.width(); }
 int count() { return width() * H; }
+const char* studioProfile() {
+#ifdef PROTOGEN_HUB75
+  return width() == 128 ? "hub128" : "hub64";
+#else
+  return width() == 32 ? "ws32" : "ws16";
+#endif
+}
+uint32_t studioChecksum(const facefx::studio::Project& project) {
+  const uint8_t* data=(const uint8_t*)&project;
+  uint32_t hash=2166136261u;
+  for(size_t i=0;i<sizeof project;++i)hash=(hash^data[i])*16777619u;
+  return hash;
+}
+struct StoredStudio {
+  uint32_t magic, checksum;
+  facefx::studio::Project project;
+};
+constexpr uint32_t STUDIO_MAGIC = 0x53545532u;
+void loadStudio() {
+  File f=LittleFS.open("/studio.bin","r");
+  if(!f)return;
+  StoredStudio saved = {};
+  bool read=f.size()==sizeof saved &&
+    f.read((uint8_t*)&saved,sizeof saved)==sizeof saved;
+  f.close();
+  if(read&&saved.magic==STUDIO_MAGIC&&
+     saved.checksum==studioChecksum(saved.project)&&
+     facefx::studio::valid(saved.project)) {
+    studioProject=saved.project;studioLoaded=true;
+  } else Serial.println("Invalid Studio project; built-in face retained");
+}
+bool studioCompatible() {
+  return studioLoaded && studioProject.profile == facefx::studio::profileCode(studioProfile());
+}
 void receiveAudio(const uint8_t* data, uint32_t length) {
   // Stereo PCM at ~44.1 kHz: use every fourth left-channel frame (~11 kHz).
   portENTER_CRITICAL(&bluetoothMux);
@@ -175,7 +219,17 @@ void manageNetwork(uint32_t now) {
   }
 }
 
-bool validFace(const String& s) { for (auto n : names) if (s == n) return true; return false; }
+bool validFace(const String& s) {
+  if (s == "studio" && !studioCompatible()) return false;
+  for (auto n : names) if (s == n) return true;
+  return false;
+}
+int moodIndex(const String& name) {
+  if (name == "follow") return -1;
+  for (int i = 0; i < 8; ++i) if (name == names[i]) return i;
+  return -2;
+}
+const char* moodName(int index) { return index < 0 ? "follow" : names[index]; }
 bool hexColor(const String& s) {
   if (s.length() != 6) return false;
   for (char c : s) if (!isxdigit((unsigned char)c)) return false;
@@ -218,19 +272,38 @@ void render(uint32_t now) {
   int w = width(), n = count();
   float dt = facefx::clamp((now - simulationAt) / 1000.0f, 0, 0.1f);
   simulationAt = now;
+  eyesClockMs += dt * speed * eyeSpeed / 10.0f;
+  mouthClockMs += dt * speed * mouthSpeed / 10.0f;
+  if (studioLoaded) {
+    if (studioProject.loop) {
+      if (eyesClockMs > 120000) eyesClockMs = fmodf(eyesClockMs,studioProject.duration);
+      if (mouthClockMs > 120000) mouthClockMs = fmodf(mouthClockMs,studioProject.duration);
+    } else {
+      eyesClockMs=fminf(eyesClockMs,studioProject.duration);
+      mouthClockMs=fminf(mouthClockMs,studioProject.duration);
+    }
+  }
   bool booped = reacting && now - reactionStart < REACTION_MS;
   facefx::Mood mood = facefx::Neutral;
   for (int i = 0; i < 8; ++i) if (face == names[i]) mood = (facefx::Mood)i;
   if (booped) mood = facefx::Heart;
+  facefx::Mood eyeMood = !booped && eyePreset >= 0 ? (facefx::Mood)eyePreset : mood;
+  facefx::Mood mouthMood = !booped && mouthPreset >= 0 ? (facefx::Mood)mouthPreset : mood;
   float sculptPose[facefx::ParameterCount] = {
     liveExpression.eyeOpen / 100.0f, liveExpression.curve / 100.0f,
     liveExpression.tilt / 100.0f, liveExpression.jawOpen / 100.0f,
     0, 0, 0.35f, 1.0f - liveExpression.wing / 100.0f
   };
-  simulation.setStyle(face == "sculpt" && !booped ? liveExpression.wing / 100.0f : 0.5f,
-                      face == "sculpt" && !booped ? liveExpression.jag / 100.0f : 0.65f);
-  simulation.update(dt, mood, speed / 100.0f, blink, autoLook, lookX, lookY, transitionMs,
-                    face == "sculpt" && !booped ? sculptPose : nullptr);
+  float wing = face == "sculpt" && !booped ? liveExpression.wing / 100.0f : 0.5f;
+  float jag = face == "sculpt" && !booped ? liveExpression.jag / 100.0f : 0.65f;
+  simulation.setStyle(wing,jag);
+  mouthSimulation.setStyle(wing,jag);
+  simulation.update(dt, eyeMood, speed * eyeSpeed / 10000.0f, blink,
+                    autoLook, lookX, lookY, transitionMs,
+                    eyePreset < 0 && face == "sculpt" && !booped ? sculptPose : nullptr);
+  mouthSimulation.update(dt, mouthMood, speed * mouthSpeed / 10000.0f, blink,
+                         autoLook, lookX, lookY, transitionMs,
+                         mouthPreset < 0 && face == "sculpt" && !booped ? sculptPose : nullptr);
   float colorBlend = transitionMs == 0 ? 1 : 1 - expf(-dt * 3000 / transitionMs);
   smoothPrimary = facefx::mix(smoothPrimary, floatColor(color), colorBlend);
   smoothAccent = facefx::mix(smoothAccent, floatColor(accent), colorBlend);
@@ -242,7 +315,7 @@ void render(uint32_t now) {
       else textActive = false;
     }
   }
-  int scene = booped ? 0 : textActive ? 2 : face == "custom" ? 1 : 0;
+  int scene = !booped && face == "custom" ? 1 : 0;
   if (scene != lastScene) {
     memcpy(transitionFrame, sceneFrame, sizeof sceneFrame);
     sceneMix = 0;
@@ -250,17 +323,21 @@ void render(uint32_t now) {
   }
   sceneMix = transitionMs == 0 ? 1 : facefx::clamp(sceneMix + dt * 1000 / transitionMs);
   float fade = sceneMix * sceneMix * (3 - 2 * sceneMix);
+  if (studioLoaded && face == "studio" && !booped)
+    facefx::studio::prepare(studioProject,studioFrame,eyesClockMs,mouthClockMs);
   for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x) {
     int i = y * w + x;
     facefx::Color c;
     if (scene == 1) c = facefx::Color(custom[i].r, custom[i].g, custom[i].b);
-    else if (scene == 2) {
-      float coverage = textfx::coverage(message.c_str(), message.length(), x, y - (H - 7) / 2,
-                                        textPosition, aaMode != 0);
-      c = multicolor ? facefx::mix(smoothPrimary, smoothAccent, float(x) / (w-1)) : smoothPrimary;
-      c = facefx::mix(facefx::Color(), c, coverage);
-    } else c = simulation.pixel(x, y, w, H, smoothPrimary, smoothAccent, multicolor,
-                                aaMode != 0, panels == 2 ? 0 : layout);
+    else if (face == "studio" && !booped && studioLoaded) {
+      float visorX=(x+0.5f)*(panels==1&&layout?16.0f:32.0f)/w+
+                   (panels==1&&layout==2?16.0f:0.0f);
+      uint32_t rgb=facefx::studio::pixel(studioFrame,visorX,(y+0.5f)*16.0f/H);
+      c=facefx::Color((rgb>>16)&255,(rgb>>8)&255,rgb&255);
+    }
+    else c = simulation.pixelLayers(x, y, w, H, mouthSimulation,
+                                      smoothPrimary, smoothAccent, multicolor,
+                                      aaMode != 0, panels == 2 ? 0 : layout);
     if (scene != 1) {
       c = facefx::antialias(c, aaMode, aaThreshold / 100.0f);
       c = facefx::effect(c, x, y, now, shader);
@@ -285,6 +362,29 @@ void render(uint32_t now) {
     return;
   }
   memcpy(pixels, sceneFrame, n * sizeof(CRGB));
+  // Effects are a bounded procedural pass, with their own clock. Text and
+  // audio then draw over them; diagnostics/blackout remain higher priority.
+  if (overlayMode == 1) {
+    rain.advance((uint32_t)(dt * 1000 * overlaySpeed / 100), H);
+    for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x) {
+      uint8_t alpha = rain.strength(x,y);
+      if (alpha) pixels[y*w+x] = blend(pixels[y*w+x],
+                                      alpha > 200 ? CRGB(170,255,190) : CRGB(0,190,75), alpha);
+    }
+  }
+  if (textActive && !booped) {
+    for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x) {
+      float coverage = textfx::coverage(message.c_str(), message.length(), x,
+                                         y - (H - 7) / 2, textPosition, aaMode != 0);
+      if (coverage <= 0) continue;
+      facefx::Color ink = multicolor ?
+        facefx::mix(smoothPrimary, smoothAccent, float(x) / (w-1)) : smoothPrimary;
+      ink = facefx::effect(ink,x,y,now,shader);
+      pixels[y*w+x] = blend(pixels[y*w+x],
+                            CRGB((uint8_t)ink.r,(uint8_t)ink.g,(uint8_t)ink.b),
+                            (uint8_t)(facefx::clamp(coverage) * 255));
+    }
+  }
   if (audioMode != 0) {
     uint8_t fresh[audiofx::Bands] = {};
     if (audioMode == 1) {
@@ -351,6 +451,10 @@ void state() {
   d["panels"] = panels; d["layout"] = layout;
   d["aaMode"] = aaMode; d["aaThreshold"] = aaThreshold;
   d["shader"] = shader; d["audioMode"] = audioMode;
+  d["eyeMood"] = moodName(eyePreset); d["mouthMood"] = moodName(mouthPreset);
+  d["eyeSpeed"] = eyeSpeed; d["mouthSpeed"] = mouthSpeed;
+  d["overlay"] = overlayMode ? "rain" : "none";
+  d["overlaySpeed"] = overlaySpeed;
   d["demoLevel"] = demoLevel;
   d["sensitivity"] = sensitivity; d["bassBoost"] = bassBoost;
   d["smoothing"] = smoothing; d["barPlacement"] = barPlacement;
@@ -367,6 +471,8 @@ void state() {
       reacting && millis() - reactionStart < REACTION_MS ? "boop" :
       textActive ? "text" : face.c_str();
   d["diagnostic"] = diagnostic;
+  d["studioLoaded"] = studioLoaded;
+  d["studioCompatible"] = studioCompatible();
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
 void error(const char* msg) { server.send(400, "text/plain", msg); }
@@ -458,6 +564,37 @@ bool body(JsonDocument& d, bool array = false, size_t limit = 1024) {
       (array ? !d.is<JsonArray>() : !d.is<JsonObject>())) { error("Invalid JSON"); return false; }
   return true;
 }
+void studioGet() {
+  if (!studioLoaded) { server.send(404,"text/plain","No Studio project uploaded"); return; }
+  JsonDocument d;
+  facefx::studio::writeJson(d,studioProject);
+  String out; serializeJson(d,out);server.send(200,"application/json",out);
+}
+void studioPost() {
+  JsonDocument d;
+  if (!body(d,false,8192)) return;
+  StoredStudio stored = {};
+  if (!facefx::studio::readJson(d,stored.project,studioProfile())) {
+    error("Invalid Studio v2 project, profile, keyframes or geometry"); return;
+  }
+  stored.magic=STUDIO_MAGIC;
+  stored.checksum=studioChecksum(stored.project);
+  File file=LittleFS.open("/studio.tmp","w");
+  if (!file || file.write((const uint8_t*)&stored,sizeof stored)!=sizeof stored) {
+    if (file) file.close();
+    LittleFS.remove("/studio.tmp");
+    server.send(500,"text/plain","Could not store Studio project");return;
+  }
+  file.close();
+  if (!LittleFS.rename("/studio.tmp","/studio.bin")) {
+    LittleFS.remove("/studio.tmp");
+    server.send(500,"text/plain","Could not replace Studio project");return;
+  }
+  studioProject=stored.project;studioLoaded=true;
+  eyesClockMs=mouthClockMs=0;
+  // Uploading stages a project; selecting "studio" is a separate action.
+  studioGet();
+}
 void audioPost() {
   if (audioMode != 4) {
     server.send(409, "text/plain", "Select phone mic audio mode first"); return;
@@ -480,12 +617,13 @@ void update() {
   JsonDocument d; if (!body(d)) return;
   // Reject wrong types before applying anything; malformed patches are atomic.
   JsonObject object = d.as<JsonObject>();
-  for (const char* key : {"face", "color", "accent"})
+  for (const char* key : {"face", "color", "accent", "eyeMood", "mouthMood", "overlay"})
     if (!object[key].isUnbound() && !object[key].is<const char*>()) { error("Expected string"); return; }
   for (const char* key : {"brightness", "speed", "transitionMs", "panels", "layout",
                           "aaMode", "aaThreshold", "shader", "audioMode", "demoLevel",
                           "sensitivity", "bassBoost", "smoothing", "barPlacement",
-                          "expressionSlot", "eyeOpen", "eyeTilt", "jawCurve", "jawOpen", "eyeWing", "jawJag"})
+                          "expressionSlot", "eyeOpen", "eyeTilt", "jawCurve", "jawOpen", "eyeWing", "jawJag",
+                          "eyeSpeed", "mouthSpeed", "overlaySpeed"})
     if (!object[key].isUnbound() && !object[key].is<int>()) { error("Expected integer"); return; }
   for (const char* key : {"blink", "blackout", "reactions", "autoLook", "multicolor", "antialias", "mirrorX"})
     if (!object[key].isUnbound() && !object[key].is<bool>()) { error("Expected boolean"); return; }
@@ -501,13 +639,19 @@ void update() {
   int nextSensitivity = d["sensitivity"] | sensitivity, nextBass = d["bassBoost"] | bassBoost;
   int nextSmoothing = d["smoothing"] | smoothing, nextPlacement = d["barPlacement"] | barPlacement;
   int nextSlot = d["expressionSlot"] | expressionSlot;
+  int nextEye = object["eyeMood"].isUnbound() ? eyePreset : moodIndex(d["eyeMood"].as<String>());
+  int nextMouth = object["mouthMood"].isUnbound() ? mouthPreset : moodIndex(d["mouthMood"].as<String>());
+  int nextEyeSpeed = d["eyeSpeed"] | eyeSpeed, nextMouthSpeed = d["mouthSpeed"] | mouthSpeed;
+  String nextOverlay = d["overlay"] | (overlayMode ? "rain" : "none");
+  int nextOverlaySpeed = d["overlaySpeed"] | overlaySpeed;
   Expression nextExpr = nextSlot >= 0 && nextSlot < 4 && nextSlot != expressionSlot ?
                         expressions[nextSlot] : liveExpression;
   int nextOpen = d["eyeOpen"] | (int)nextExpr.eyeOpen, nextTilt = d["eyeTilt"] | (int)nextExpr.tilt;
   int nextCurve = d["jawCurve"] | (int)nextExpr.curve, nextJaw = d["jawOpen"] | (int)nextExpr.jawOpen;
   int nextWing = d["eyeWing"] | (int)nextExpr.wing, nextJag = d["jawJag"] | (int)nextExpr.jag;
   float lx = d["lookX"] | lookX, ly = d["lookY"] | lookY;
-  if (!validFace(f) || !hexColor(c) || !hexColor(a) || b < 0 || b > 100 || s < 25 || s > 300 ||
+  if (!validFace(f) || (f == "studio" && nextPanels != panels) ||
+      !hexColor(c) || !hexColor(a) || b < 0 || b > 100 || s < 25 || s > 300 ||
       t < 0 || t > 2000 || nextPanels < 1 || nextPanels > 2 ||
       nextLayout < 0 || nextLayout > 2 || nextAA < 0 || nextAA > 2 ||
       nextThreshold < 0 || nextThreshold > 90 || nextShader < 0 || nextShader > 3 ||
@@ -517,7 +661,12 @@ void update() {
       nextSlot < 0 || nextSlot > 3 || nextOpen < 10 || nextOpen > 140 ||
       nextTilt < -100 || nextTilt > 100 || nextCurve < -100 || nextCurve > 100 ||
       nextJaw < 0 || nextJaw > 100 || nextWing < 0 || nextWing > 100 ||
-      nextJag < 0 || nextJag > 100 ||
+       nextJag < 0 || nextJag > 100 ||
+       nextEye < -1 || nextMouth < -1 ||
+       nextEyeSpeed < 25 || nextEyeSpeed > 300 ||
+       nextMouthSpeed < 25 || nextMouthSpeed > 300 ||
+       (nextOverlay != "none" && nextOverlay != "rain") ||
+       nextOverlaySpeed < 25 || nextOverlaySpeed > 300 ||
       !isfinite(lx) || !isfinite(ly) || lx < -1 || lx > 1 || ly < -1 || ly > 1) {
     error("Invalid settings"); return;
   }
@@ -525,15 +674,22 @@ void update() {
     manualStart = millis(); manualHold = true; reacting = false;
     textActive = false; diagnostic = "none";
   }
+  if (f == "studio" && face != "studio") eyesClockMs=mouthClockMs=0;
   face = f; color = c; brightness = b; speed = s;
   if (nextPanels != panels) {
     panels = nextPanels; display.setPanels(panels);
+    rain.reset(width(),esp_random());
     memset(sceneFrame, 0, sizeof sceneFrame);
     memset(transitionFrame, 0, sizeof transitionFrame);
     textPosition = width();
   }
   layout = nextLayout; aaMode = nextAA; aaThreshold = nextThreshold;
   shader = nextShader; audioMode = nextAudio; demoLevel = nextDemo;
+  eyePreset = nextEye; mouthPreset = nextMouth;
+  eyeSpeed = nextEyeSpeed; mouthSpeed = nextMouthSpeed;
+  if (overlayMode == 0 && nextOverlay == "rain") rain.reset(width(),esp_random());
+  overlayMode = nextOverlay == "rain" ? 1 : 0;
+  overlaySpeed = nextOverlaySpeed;
   sensitivity = nextSensitivity; bassBoost = nextBass;
   smoothing = nextSmoothing; barPlacement = nextPlacement;
   expressionSlot = nextSlot;
@@ -563,6 +719,9 @@ void save() {
   prefs.putInt("panels", panels); prefs.putInt("layout", layout);
   prefs.putInt("aaMode", aaMode); prefs.putInt("aaThreshold", aaThreshold);
   prefs.putInt("shader", shader); prefs.putInt("audioMode", audioMode);
+  prefs.putInt("eyeMood",eyePreset); prefs.putInt("mouthMood",mouthPreset);
+  prefs.putInt("eyeRate",eyeSpeed); prefs.putInt("mouthRate",mouthSpeed);
+  prefs.putInt("overlay",overlayMode); prefs.putInt("overlayRate",overlaySpeed);
   prefs.putInt("demoLevel", demoLevel);
   prefs.putInt("sensitivity", sensitivity); prefs.putInt("bassBoost", bassBoost);
   prefs.putInt("smoothing", smoothing); prefs.putInt("barPlace", barPlacement);
@@ -669,6 +828,9 @@ void capabilities() {
   d["maxPanels"] = 2; d["panelWidth"] = PANEL_WIDTH; d["micPin"] = 34;
   d["audioBands"] = audiofx::Bands;
   d["frameFormat"] = "rgb888"; d["textMaxLength"] = 96;
+  d["studioVersion"] = 2;d["studioMaxFrames"] = facefx::studio::MaxFrames;
+  d["studioMaxEyePoints"] = facefx::studio::MaxEyePoints;
+  d["studioMaxMouthPoints"] = facefx::studio::MaxPoints;
   JsonArray a = d["expressions"].to<JsonArray>();
   for (auto n : names) a.add(n);
   String out; serializeJson(d, out); server.send(200, "application/json", out);
@@ -677,6 +839,9 @@ void status() {
   JsonDocument d;
   d["uptimeMs"] = millis(); d["freeHeap"] = ESP.getFreeHeap();
   d["fps"] = measuredFps; d["renderMs"] = renderMicros / 1000.0f;
+  d["minFreeHeap"] = ESP.getMinFreeHeap();
+  d["studioLoaded"] = studioLoaded;
+  d["studioCompatible"] = studioCompatible();
   d["clients"] = WiFi.softAPgetStationNum();
   d["sensorActive"] = BOOP_PIN >= 0 && sensorLow;
   d["audioLevel"] = audioLevel;
@@ -721,6 +886,12 @@ void setup() {
   antialias = aaMode != 0;
   aaThreshold = constrain(prefs.getInt("aaThreshold", 0), 0, 90);
   shader = constrain(prefs.getInt("shader", 0), 0, 3);
+  eyePreset = constrain(prefs.getInt("eyeMood", -1), -1, 7);
+  mouthPreset = constrain(prefs.getInt("mouthMood", -1), -1, 7);
+  eyeSpeed = constrain(prefs.getInt("eyeRate", 100), 25, 300);
+  mouthSpeed = constrain(prefs.getInt("mouthRate", 100), 25, 300);
+  overlayMode = constrain(prefs.getInt("overlay", 0), 0, 1);
+  overlaySpeed = constrain(prefs.getInt("overlayRate", 100), 25, 300);
   audioMode = constrain(prefs.getInt("audioMode", 0), 0, 2);
   demoLevel = constrain(prefs.getInt("demoLevel", 0), 0, 100);
   sensitivity = constrain(prefs.getInt("sensitivity", 100), 25, 300);
@@ -765,7 +936,6 @@ void setup() {
   size_t maskSize = prefs.getBytesLength("disabled");
   if (maskSize == sizeof disabledPixels || maskSize == 32)
     prefs.getBytes("disabled", disabledPixels, maskSize);
-  if (!validFace(face)) face = "happy";
   if (!hexColor(color)) color = "22d3ee";
   fill_solid(custom, MAX_COUNT, CRGB::Black);
   if (LittleFS.begin(false)) {
@@ -773,7 +943,9 @@ void setup() {
     if (f && (f.size() == PANEL_WIDTH * H * sizeof(CRGB) || f.size() == sizeof custom))
       f.read((uint8_t*)custom, f.size());
     if (f) f.close();
+    loadStudio();
   } else Serial.println("LittleFS unavailable: upload filesystem image");
+  if (!validFace(face)) face = "happy";
 #if BOOP_PIN >= 0
   pinMode(BOOP_PIN, INPUT_PULLUP);
 #endif
@@ -811,7 +983,10 @@ void setup() {
   startHotspot();
   if (stationSsid.length()) beginStation(millis());
   else WiFi.mode(WIFI_AP);
-  simulation.seed(esp_random());
+  uint32_t simulationSeed = esp_random();
+  simulation.seed(simulationSeed);
+  mouthSimulation.seed(simulationSeed);
+  rain.reset(width(),esp_random());
   simulationAt = millis();
   startupAt = simulationAt;
   smoothPrimary = floatColor(color); smoothAccent = floatColor(accent);
@@ -822,6 +997,8 @@ void setup() {
   });
   server.on("/api/state", HTTP_GET, state);
   server.on("/api/state", HTTP_POST, update);
+  server.on("/api/studio", HTTP_GET, studioGet);
+  server.on("/api/studio", HTTP_POST, studioPost);
   server.on("/api/save", HTTP_POST, save);
   server.on("/api/custom", HTTP_GET, customGet);
   server.on("/api/custom", HTTP_POST, customPost);
@@ -859,8 +1036,11 @@ void loop() {
     uint32_t started = micros();
     render(now);
     renderMicros = micros() - started;
-    for (int i = 0; i < count(); ++i)
-      if (disabledPixels[i / 8] & (1U << (i % 8))) pixels[i] = CRGB::Black;
+    // The mask clips the composed face, but diagnostic patterns and blackout
+    // are intentional final overrides.
+    if (!blackout && diagnostic == "none")
+      for (int i = 0; i < count(); ++i)
+        if (disabledPixels[i / 8] & (1U << (i % 8))) pixels[i] = CRGB::Black;
     display.present(pixels, brightness * 255 / 100);
     ++frameCounter;
     if (now - fpsAt >= 1000) {

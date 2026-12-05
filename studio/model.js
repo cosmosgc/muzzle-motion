@@ -217,10 +217,10 @@
       [key,[0,2,4].map(i=>parseInt(project.colors[key].slice(i,i+2),16))]));
     for (let y=0;y<height;y++) for(let x=0;x<width;x++) {
       const px=(x+0.5)*32/width,py=(y+0.5)*16/height;
-      const color=project.layers.eyes.enabled &&
+      const color=project.layers.mouth.enabled && inside(shapes.mouth,px,py) ?
+        colors.mouth : project.layers.eyes.enabled &&
         (inside(shapes.leftEye,px,py)||inside(shapes.rightEye,px,py)) ?
-        colors.eye : project.layers.mouth.enabled && inside(shapes.mouth,px,py) ?
-        colors.mouth : null;
+        colors.eye : null;
       if (color) bytes.set(color,(y*width+x)*3);
     }
     return {width,height,bytes};
@@ -276,8 +276,8 @@ inline uint32_t pixel(float x,float y,float timeMs) {
   points(Frames[a].left,Frames[b].left,left,LeftCount,alpha);
   points(Frames[a].right,Frames[b].right,right,RightCount,alpha);
   points(Frames[a].mouth,Frames[b].mouth,mouth,MouthCount,alpha);
-  if (EyesEnabled && (inside(left,LeftCount,x,y)||inside(right,RightCount,x,y))) return EyeColor;
-  if (MouthEnabled && inside(mouth,MouthCount,x,y)) return MouthColor;
+   if (MouthEnabled && inside(mouth,MouthCount,x,y)) return MouthColor;
+   if (EyesEnabled && (inside(left,LeftCount,x,y)||inside(right,RightCount,x,y))) return EyeColor;
   return 0;
 }
 inline uint32_t pixelAt(int x,int y,int width,int height,float timeMs) {

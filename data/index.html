@@ -94,6 +94,11 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   </div>
   <label>Brightness <output id="brightLabel">20%</output><input id="brightness" type="range" min="0" max="100" value="20"></label>
   <label>Motion speed <output id="speedLabel">1.00×</output><input id="speed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label>Eyes mood <select id="eyeMood"><option value="follow">Follow face</option><option value="happy">Happy</option><option value="neutral">Neutral</option><option value="angry">Angry</option><option value="sad">Sad</option><option value="sleepy">Sleepy</option><option value="surprised">Surprised</option><option value="wink">Wink</option><option value="heart">Heart</option></select></label>
+  <label>Mouth mood <select id="mouthMood"><option value="follow">Follow face</option><option value="happy">Happy</option><option value="neutral">Neutral</option><option value="angry">Angry</option><option value="sad">Sad</option><option value="sleepy">Sleepy</option><option value="surprised">Surprised</option><option value="wink">Wink</option><option value="heart">Heart</option></select></label>
+  <label>Eye animation rate <output id="eyeSpeedLabel">100%</output><input id="eyeSpeed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label>Mouth animation rate <output id="mouthSpeedLabel">100%</output><input id="mouthSpeed" type="range" min="25" max="300" step="25" value="100"></label>
+  <p class="hint">Follow face keeps the original combined mood. Choose different moods to mix eye and jaw shapes; the two rates also control independent uploaded Studio loops.</p>
   <label>Mood transition <output id="transitionLabel">650 ms</output><input id="transitionMs" type="range" min="0" max="2000" step="50" value="650"></label>
   <label>Automatic blink <input type="checkbox" id="blink"></label>
   <label>Autonomous eye movement <input type="checkbox" id="autoLook"></label>
@@ -149,6 +154,13 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
     <div class="buttons"><button id="previewExpression">Preview selected expression</button><button id="saveExpression">Save expression preset</button></div>
   </div>
   <div class="editor">
+    <h2>Upload layered Studio project</h2>
+    <p class="hint">Export JSON from the separate full-screen Studio, then select it here. Only pressing <strong>Validate &amp; upload</strong> writes it to this ESP32. Upload does not change the current face; choose <strong>Show uploaded face</strong> afterward. Current firmware supports v2 JSON with at most 4 keyframes, 16 points per eye and 32 mouth points, matching this device profile. Back up custom artwork and settings before a filesystem flash, which also erases the uploaded project.</p>
+    <label>Studio project JSON <input id="studioFile" type="file" accept=".json,application/json"></label>
+    <div class="buttons"><button id="uploadStudio">Validate &amp; upload</button><button id="showStudio">Show uploaded face</button><button id="downloadStudio">Download uploaded project</button></div>
+    <p id="studioUploadStatus" role="status">No project selected.</p>
+  </div>
+  <div class="editor">
     <h2>Generate firmware code</h2>
     <p class="hint">Generate a C++ header from the current sliders, including eye roundness, jaw geometry, and a snapshot of the selected colors. Download it into <code>include/FaceSimulation/Moods/</code> for a developer to register and rebuild. Saving a preset above works immediately without compiling; downloading code alone does not change the device.</p>
     <div class="buttons"><button id="generateFaceCode">Generate C++ header</button><button id="downloadFaceCode">Download .h</button></div>
@@ -163,6 +175,8 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
   <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
   <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
+  <label>Procedural overlay <select id="overlay"><option value="none">Off</option><option value="rain">Matrix rain (per-column)</option></select></label>
+  <label>Overlay speed <output id="overlaySpeedLabel">100%</output><input id="overlaySpeed" type="range" min="25" max="300" step="25" value="100"></label>
   <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option><option value="4">Phone mic (Android app)</option></select></label>
   <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
   <label>Sensitivity <output id="sensitivityLabel">100%</output><input id="sensitivity" type="range" min="25" max="300" value="100"></label>
@@ -262,14 +276,17 @@ document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>setTa
 $('openStudio').onclick=()=>setTab('studio');
 function apply(s){
   state=s;
-  for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel',
-                  'sensitivity','bassBoost','smoothing','eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'])
+  for(const k of ['brightness','speed','eyeSpeed','mouthSpeed','overlaySpeed',
+                  'transitionMs','aaThreshold','demoLevel',
+                   'sensitivity','bassBoost','smoothing','eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'])
     if(document.activeElement!==$(k))$(k).value=s[k]??0;
   for(const k of ['panels','layout','aaMode','shader','audioMode','barPlacement','expressionSlot'])$(k).value=s[k]??0;
+  for(const k of ['eyeMood','mouthMood','overlay'])$(k).value=s[k]??(k==='overlay'?'none':'follow');
   for(const k of ['color','accent'])if(document.activeElement!==$(k))$(k).value='#'+s[k];
   for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).checked=s[k];
   $('brightLabel').value=s.brightness+'%';
   $('speedLabel').value=(s.speed/100).toFixed(2)+'×';
+  for(const k of ['eyeSpeed','mouthSpeed','overlaySpeed'])$(k+'Label').value=(s[k]??100)+'%';
   $('transitionLabel').value=s.transitionMs===0?'Instant':s.transitionMs+' ms';
   $('aaThresholdLabel').value=(s.aaThreshold??0)+'%';
   $('demoLevelLabel').value=(s.demoLevel??0)+'%';
@@ -281,6 +298,11 @@ function apply(s){
   document.querySelectorAll('[data-x]').forEach(b=>b.classList.toggle('active',!s.autoLook&&Number(b.dataset.x)===s.lookX&&Number(b.dataset.y)===s.lookY));
   $('activeFace').textContent=s.activeFace;
   document.querySelectorAll('[data-face]').forEach(b=>b.classList.toggle('active',b.dataset.face===s.face));
+  const uploaded=Array.from(document.querySelectorAll('[data-face]'))
+    .find(b=>b.dataset.face==='studio');
+  if(uploaded)uploaded.disabled=!s.studioCompatible;
+  $('showStudio').disabled=!s.studioCompatible;
+  $('downloadStudio').disabled=!s.studioLoaded;
   if(!nameDraftDirty&&document.activeElement!==$('expressionName'))
     $('expressionName').value=expressionSlots[s.expressionSlot??0]?.name??'Visor';
   updateMaskStatus();
@@ -295,7 +317,7 @@ async function refresh(){
   return action(async()=>{
     const [s,info,net]=await Promise.all([api('state'),api('status'),api('network')]);
     apply(s);
-    $('deviceInfo').textContent=`IP ${info.ip} · ${Number(info.fps).toFixed(1)} FPS · Render ${Number(info.renderMs).toFixed(1)} ms · Uptime ${Math.floor(info.uptimeMs/1000)}s · Free heap ${Math.round(info.freeHeap/1024)} KiB · Clients ${info.clients} · Sensor ${info.sensorActive?'triggered':'idle'}`;
+    $('deviceInfo').textContent=`IP ${info.ip} · ${Number(info.fps).toFixed(1)} FPS · Render ${Number(info.renderMs).toFixed(1)} ms · Uptime ${Math.floor(info.uptimeMs/1000)}s · Free heap ${Math.round(info.freeHeap/1024)} KiB · Min heap ${Math.round((info.minFreeHeap??info.freeHeap)/1024)} KiB · Clients ${info.clients} · Sensor ${info.sensorActive?'triggered':'idle'}`;
     $('networkInfo').textContent=`${net.mode==='station'?'Connected to '+net.ssid:net.mode==='connecting'?'Joining '+net.ssid:'Recovery hotspot '+net.hotspot} · IP ${net.ip} · Bluetooth ${net.bluetooth}`;
     $('connection').textContent=net.mode==='station'?'LAN online':net.mode==='connecting'?'Joining Wi-Fi':'Hotspot';
     if(document.activeElement!==$('networkSsid'))$('networkSsid').value=net.ssid;
@@ -465,11 +487,13 @@ async function init(){
   }catch(e){status('Connection failed: '+e.message)}
   finally{initializing=false}
 }
-for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel','sensitivity','bassBoost','smoothing']){
+for(const k of ['brightness','speed','eyeSpeed','mouthSpeed','overlaySpeed',
+                'transitionMs','aaThreshold','demoLevel','sensitivity','bassBoost','smoothing']){
   $(k).oninput=()=>{
     const labels={brightness:'brightLabel',speed:'speedLabel',transitionMs:'transitionLabel',
       aaThreshold:'aaThresholdLabel',demoLevel:'demoLevelLabel',sensitivity:'sensitivityLabel',
-      bassBoost:'bassBoostLabel',smoothing:'smoothingLabel'};
+       bassBoost:'bassBoostLabel',smoothing:'smoothingLabel',
+       eyeSpeed:'eyeSpeedLabel',mouthSpeed:'mouthSpeedLabel',overlaySpeed:'overlaySpeedLabel'};
     $(labels[k]).value=k==='speed'?(Number($(k).value)/100).toFixed(2)+'×':
       k==='transitionMs'?$(k).value+' ms':$(k).value+'%';
   };
@@ -477,6 +501,8 @@ for(const k of ['brightness','speed','transitionMs','aaThreshold','demoLevel','s
 }
 for(const k of ['layout','aaMode','shader','audioMode','barPlacement'])
   $(k).onchange=()=>update({[k]:Number($(k).value)});
+for(const k of ['eyeMood','mouthMood','overlay'])
+  $(k).onchange=()=>update({[k]:$(k).value});
 const expressionKeys=['eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'];
 for(const k of expressionKeys){
   $(k).oninput=()=>{
@@ -502,6 +528,61 @@ $('saveExpression').onclick=()=>action(async()=>{
   nameDraftDirty=false;
   apply(await api('state',{expressionSlot:payload.slot,face:'sculpt',...Object.fromEntries(expressionKeys.map(k=>[k,payload[k]]))}));
   status('Expression preset saved');
+});
+function validateStudioUpload(p,cap){
+  const profile=cap.panelWidth===64?(cap.width===128?'hub128':'hub64'):
+    (cap.width===32?'ws32':'ws16');
+  if(!p||p.version!==2||p.profile!==profile||
+     !Number.isInteger(p.duration)||p.duration<200||p.duration>12000||
+     !Number.isInteger(p.fps)||p.fps<5||p.fps>60||
+     !['smooth','linear'].includes(p.easing)||typeof p.loop!=='boolean'||
+     !p.colors||!['eye','mouth'].every(k=>typeof p.colors[k]==='string'&&
+       /^[0-9a-f]{6}$/i.test(p.colors[k]))||
+     !p.layers||!['eyes','mouth'].every(k=>typeof p.layers[k]?.enabled==='boolean')||
+     !Array.isArray(p.keyframes)||p.keyframes.length<1||
+     p.keyframes.length>(cap.studioMaxFrames??4)||p.keyframes[0].time!==0)
+    throw Error('Invalid Studio v2 project or display profile');
+  const counts={};
+  p.keyframes.forEach((frame,index)=>{
+    if(!Number.isInteger(frame?.time)||frame.time<0||frame.time>=p.duration||
+       index>0&&frame.time<=p.keyframes[index-1].time||!frame.shapes)
+      throw Error('Invalid Studio keyframe time');
+    for(const name of ['leftEye','rightEye','mouth']){
+      const points=frame.shapes[name],max=name==='mouth'?
+        (cap.studioMaxMouthPoints??32):(cap.studioMaxEyePoints??16);
+      if(!Array.isArray(points)||points.length<3||points.length>max||
+         counts[name]!==undefined&&points.length!==counts[name])
+        throw Error('Studio path point count exceeds device limit or changes between keyframes');
+      counts[name]=points.length;
+      let area=0;
+      points.forEach((point,i)=>{
+        if(!Array.isArray(point)||point.length!==2||
+           !point.every((v,axis)=>typeof v==='number'&&Number.isFinite(v)&&
+             v>=0&&v<=(axis===0?32:16)))throw Error('Studio point outside 32×16 design space');
+        const next=points[(i+1)%points.length];
+        if(Array.isArray(next))area+=point[0]*next[1]-next[0]*point[1];
+      });
+      if(Math.abs(area)<.02)throw Error('Studio polygons need visible area');
+    }
+  });
+  if(JSON.stringify(p).length>8192)throw Error('Studio project exceeds 8 KB upload limit');
+  return p;
+}
+$('uploadStudio').onclick=()=>action(async()=>{
+  const file=$('studioFile').files?.[0];
+  if(!file)throw Error('Choose a Studio project JSON file first');
+  if(file.size>8192)throw Error('Studio project exceeds 8 KB upload limit');
+  const project=validateStudioUpload(JSON.parse(await file.text()),capabilitiesInfo);
+  if(!confirm('Upload this Studio project to the ESP32 filesystem? The current uploaded Studio project will be replaced.'))return;
+  await api('studio',project);
+  apply(await api('state'));
+  $('studioUploadStatus').textContent='Uploaded and validated. Select Show uploaded face to preview it.';
+  status('Studio project uploaded; current face unchanged');
+});
+$('showStudio').onclick=()=>update({face:'studio',blackout:false});
+$('downloadStudio').onclick=()=>action(async()=>{
+  downloadBackup(await api('studio'),'muzzle-studio-device.json');
+  $('studioUploadStatus').textContent='Uploaded project downloaded.';
 });
 function generateFaceHeader(){
   const name=$('expressionName').value.trim();

@@ -183,6 +183,13 @@
   function render(){
     const shapes=model.sample(project,time);
     drawDesign(shapes);drawLED(time);
+    const compatible=project.keyframes.length<=4 &&
+      project.keyframes[0].shapes.leftEye.length<=16 &&
+      project.keyframes[0].shapes.rightEye.length<=16 &&
+      JSON.stringify(project).length<=8192;
+    $('deviceCompatibility').textContent=compatible?
+      'Device-ready v2 JSON. Download it, then explicitly upload it in the ESP32 controller Studio tab after selecting the matching display profile.':
+      'Browser-only until simplified: device upload allows ≤4 keyframes, ≤16 points per eye, ≤32 mouth points and ≤8 KB JSON.';
     $('clock').textContent=Math.round(time)+' ms';
     $('scrub').value=String(Math.round(time));
     markKeyframes();

@@ -39,9 +39,7 @@ class Simulation {
     if (blinkAge < 0.075f) return clamp(blinkAge / 0.075f);
     return clamp(1 - (blinkAge - 0.075f) / 0.16f);
   }
-  Color sample(float x, float y, Color primary, Color accent, bool multicolor) const {
-    const Color ink = multicolor ? mix(primary, accent, clamp(y / 16)) : primary;
-    const Color trim = multicolor ? accent : primary;
+  Color sampleEyes(float x, float y, Color primary, Color accent, bool multicolor) const {
     Color result;
     float yy = y - head;
     float shut = closure();
@@ -69,6 +67,11 @@ class Simulation {
       if (mix(wedge, oval, clamp(pose[EyeRoundness])) > 0)
         result = multicolor ? mix(accent, primary, clamp((outward + 4.8f) / 10.0f)) : primary;
     }
+    return result;
+  }
+  Color sampleMouth(Color result, float x, float y, Color primary, Color accent,
+                    bool multicolor) const {
+    float yy = y - head;
     // Long stepped LED jaw with alternating notches and short fangs.
     // Openness separates a second angular edge instead of making round lips.
     float mx = x - 16, span = 11.3f - pose[MouthOpen] * 1.7f;
@@ -88,6 +91,13 @@ class Simulation {
       if (lip || fang || lower)
         result = multicolor ? mix(primary, accent, clamp((x - 4.0f) / 24.0f)) : primary;
     }
+    return result;
+  }
+  Color sampleAccents(Color result, float x, float y, Color primary, Color accent,
+                      bool multicolor) const {
+    const Color ink = multicolor ? mix(primary, accent, clamp(y / 16)) : primary;
+    const Color trim = multicolor ? accent : primary;
+    float yy = y - head;
     float cheek = pose[Cheeks];
     if ((x < 3.5f || x > 28.5f) &&
         fabsf(yy - (10.1f - (x < 16 ? x - 2.5f : 29.5f - x) * 0.6f)) < 0.55f)
@@ -99,6 +109,14 @@ class Simulation {
     return mix(result, heart ? ink : Color(), pose[Hearts]);
   }
 public:
+  // Eye and jaw samplers have independent pose, gaze and blink state. The
+  // legacy path calls both on the same state, preserving existing moods.
+  Color sampleLayers(float x, float y, const Simulation& mouth, Color primary,
+                     Color accent, bool multicolor) const {
+    Color c = sampleEyes(x, y, primary, accent, multicolor);
+    c = mouth.sampleMouth(c, x, y, primary, accent, multicolor);
+    return sampleAccents(c, x, y, primary, accent, multicolor);
+  }
   void setStyle(float wing, float jag) {
     wingStyle = clamp(wing); jagStyle = clamp(jag);
   }
@@ -128,14 +146,20 @@ public:
   }
   // layout: compressed full visor, crop left half, crop right half, or full 32x16 chain.
   Color pixel(int x, int y, int width, int height, Color primary, Color accent,
-              bool multicolor, bool antialias, int layout = 0) const {
+               bool multicolor, bool antialias, int layout = 0) const {
+    return pixelLayers(x,y,width,height,*this,primary,accent,multicolor,antialias,layout);
+  }
+  Color pixelLayers(int x, int y, int width, int height, const Simulation& mouth,
+                    Color primary, Color accent, bool multicolor, bool antialias,
+                    int layout = 0) const {
     Color sum;
     int samples = antialias ? 3 : 1;
     for (int sy = 0; sy < samples; ++sy) for (int sx = 0; sx < samples; ++sx) {
       float visorX = (x + (sx + 0.5f) / samples) * (layout == 1 || layout == 2 ? 16.0f : 32.0f) / width +
                      (layout == 2 ? 16.0f : 0.0f);
-      Color c = sample(visorX,
-                        (y + (sy + 0.5f) / samples) * 16 / height, primary, accent, multicolor);
+      Color c = sampleLayers(visorX,
+                             (y + (sy + 0.5f) / samples) * 16 / height,
+                             mouth, primary, accent, multicolor);
       sum.r += c.r; sum.g += c.g; sum.b += c.b;
     }
     float count = samples * samples;

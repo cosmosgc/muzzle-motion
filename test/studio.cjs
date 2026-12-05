@@ -67,6 +67,18 @@ assert(pixelCount(eyesOnly)>0&&pixelCount(mouthOnly)>0);
 assert.equal(pixelCount(blank),0);
 assert(pixelCount(mixed)>pixelCount(eyesOnly));
 assert(pixelCount(mixed)>pixelCount(mouthOnly));
+const overlap=studio.clone(project);
+for(const frame of overlap.keyframes)
+  frame.shapes.mouth.forEach(point=>{point[1]-=7});
+const overlapShapes=studio.sample(overlap,0);
+assert(studio.inside(overlapShapes.leftEye,7,5)&&
+  studio.inside(overlapShapes.mouth,7,5));
+const overlapPixel=(5*32+7)*3;
+assert.deepEqual([...studio.raster(overlap,0).bytes.slice(overlapPixel,overlapPixel+3)],
+  [0xf4,0x72,0xb6],'mouth overlays eyes at intersecting pixels');
+assert(studio.generateCpp(overlap).indexOf('if (MouthEnabled && inside') <
+  studio.generateCpp(overlap).indexOf('if (EyesEnabled &&'),
+  'advanced C++ export uses the same mouth-over-eyes order');
 assert.match(studio.generateCpp(eyesOnly),/MouthEnabled = false/);
 assert.match(studio.generateCpp(mouthOnly),/EyesEnabled = false/);
 
