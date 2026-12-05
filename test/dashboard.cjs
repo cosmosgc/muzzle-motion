@@ -181,6 +181,10 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(state.mouthMood,'happy');
   el('overlay').value='rain';el('overlay').onchange();await run('queue');
   assert.equal(state.overlay,'rain');
+  for(const mode of ['scanline','sparkles','embers']){
+    el('overlay').value=mode;el('overlay').onchange();await run('queue');
+    assert.equal(state.overlay,mode);
+  }
   el('overlaySpeed').value='175';el('overlaySpeed').onchange();await run('queue');
   assert.equal(state.overlaySpeed,175);
 

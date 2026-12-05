@@ -144,6 +144,17 @@ async function check(kind, panelWidth, height) {
   time+=200;
   const rain=new Uint8Array(await frame());
   assert(rain.some((value,i)=>value!==onlyMouth[i]),'procedural rain modifies output');
+  for(const overlay of ['scanline','sparkles','embers']){
+    assert.equal((await post('state',{overlay})).status,200);
+    time+=200;
+    const composited=new Uint8Array(await frame());
+    assert(composited.some((value,i)=>value!==onlyMouth[i]),
+      `${overlay} modifies device-frame preview`);
+  }
+  assert.equal((await post('state',{overlay:'unbounded'})).status,400);
+  assert.equal((await get('state')).overlay,'embers','invalid overlay is atomic');
+  await post('diagnostics',{mode:'corners'});
+  assert.equal(new Uint8Array(await frame())[0],255,'diagnostics override particles');
 }
 
 (async () => {

@@ -1,5 +1,6 @@
 #include "../include/FaceSimulation/StudioProject.h"
 #include "../include/FaceSimulation/MatrixRain.h"
+#include "../include/FaceSimulation/LightOverlays.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -7,6 +8,7 @@ using namespace facefx::studio;
 static_assert(sizeof(Project)<=2048,"Studio upload must remain bounded");
 static_assert(sizeof(Prepared)<=1024,"Studio frame must not become an image buffer");
 static_assert(sizeof(facefx::MatrixRain)<=320,"Rain must use per-column state");
+static_assert(sizeof(facefx::LightParticles)<=128,"Particles must remain bounded");
 
 int main() {
   static Project project = {};

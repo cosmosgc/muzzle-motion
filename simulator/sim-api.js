@@ -50,6 +50,8 @@
   let pose=targets[0].slice(),mouthPose=targets[0].slice(),gaze=[0,0],gazeTarget=[0,0],head=0;
   let studioEyesClock=0,studioMouthClock=0;
   let rainHeads=Array(128).fill(0).map((_,i)=>-(i*13%25+1)),rainCarry=0;
+  let scanRow=0,scanCarry=0,particleCarry=0,particleSeed=1473;
+  let particles=Array.from({length:12},()=>({x:0,y:0,age:0}));
   let lastTick=performance.now(),blinkAge=1,nextBlink=3,attention=0,now=lastTick;
   let textPosition=width(),boopUntil=0,diagUntil=0,openingUntil=now+1300;
   let bandValues=Array(16).fill(0),externalBands=Array(16).fill(0),externalAt=0;
@@ -58,6 +60,28 @@
   const clamp=(x,lo=0,hi=1)=>Math.max(lo,Math.min(hi,x)),mix=(a,b,t)=>a+(b-a)*t;
   const rgb=s=>[0,2,4].map(i=>parseInt(s.slice(i,i+2),16)||0);
   const blend=(a,b,t)=>a.map((v,i)=>mix(v,b[i],t));
+  function particleRandom(){
+    particleSeed^=particleSeed<<13;
+    particleSeed^=particleSeed>>>17;
+    particleSeed^=particleSeed<<5;
+    return particleSeed>>>0;
+  }
+  function spawnParticle(p,staggered){
+    p.x=particleRandom()%width();
+    p.y=state.overlay==='embers'?
+      (staggered?particleRandom()%height:height-1):particleRandom()%height;
+    p.age=staggered&&state.overlay==='sparkles'?particleRandom()%9:0;
+  }
+  function resetOverlay(){
+    if(state.overlay==='rain'){
+      rainHeads=rainHeads.map((_,i)=>-(i*13%25+1));
+      rainCarry=0;
+    }else if(state.overlay==='scanline'){scanRow=scanCarry=0}
+    else if(state.overlay==='sparkles'||state.overlay==='embers'){
+      particleSeed=1473;particleCarry=0;
+      for(const p of particles)spawnParticle(p,true);
+    }
+  }
   const activeFace=()=>state.blackout?'blackout':state.diagnostic!=='none'?'diagnostic':
     now<boopUntil?'boop':state.textActive?'text':state.face;
   const stateCopy=()=>({...state,activeFace:activeFace()});
@@ -163,12 +187,29 @@
       studioEyesClock%=studioProject.duration;
       studioMouthClock%=studioProject.duration;
     }
-    if(state.overlay==='rain'){
-      rainCarry+=dt*1000*state.overlaySpeed/100;
+    const overlayMs=dt*1000*state.overlaySpeed/100;
+    if(!state.blackout&&state.diagnostic==='none'&&state.overlay==='rain'){
+      rainCarry+=overlayMs;
       while(rainCarry>=85){
         rainCarry-=85;
         for(let x=0;x<width();x++){
           if(++rainHeads[x]>height+7)rainHeads[x]=-(x*13+Math.floor(now/85)*7)%(height+12)-1;
+        }
+      }
+    }else if(!state.blackout&&state.diagnostic==='none'&&state.overlay==='scanline'){
+      scanCarry+=overlayMs;
+      while(scanCarry>=55){scanCarry-=55;scanRow=(scanRow+1)%height}
+    }else if(!state.blackout&&state.diagnostic==='none'&&
+             (state.overlay==='sparkles'||state.overlay==='embers')){
+      particleCarry+=overlayMs;
+      const step=state.overlay==='sparkles'?65:90;
+      while(particleCarry>=step){
+        particleCarry-=step;
+        for(const p of particles){
+          if(state.overlay==='sparkles'){
+            if(++p.age>8)spawnParticle(p,false);
+          }else if(--p.y<0)spawnParticle(p,false);
+          else p.x=clamp(p.x+(particleRandom()%3-1),0,width()-1);
         }
       }
     }
@@ -244,6 +285,24 @@
     const mouthShapes=studioActive?model.sample(studioProject,studioMouthClock):null;
     const studioEye=studioActive?rgb(studioProject.colors.eye):null;
     const studioMouth=studioActive?rgb(studioProject.colors.mouth):null;
+    const deposits=new Map();
+    if(!state.blackout&&state.diagnostic==='none'&&
+       (state.overlay==='sparkles'||state.overlay==='embers')){
+      const sparkle=state.overlay==='sparkles';
+      const paint=(x,y,color,alpha)=>{
+        if(x<0||x>=w||y<0||y>=height||!alpha)return;
+        const i=y*w+x;
+        if(!deposits.has(i))deposits.set(i,[]);
+        deposits.get(i).push([color,alpha/255]);
+      };
+      for(const p of particles){
+        const alpha=sparkle?(p.age<=4?p.age*55:(8-p.age)*55):
+          70+Math.floor(150*p.y/height);
+        paint(p.x,p.y,sparkle?[255,220,255]:[255,100,18],alpha);
+        if(alpha>80)for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]])
+          paint(p.x+dx,p.y+dy,sparkle?[130,55,220]:[180,35,0],Math.floor(alpha/5));
+      }
+    }
     for(let y=0;y<height;y++)for(let x=0;x<w;x++){
       const i=y*w+x;
       let c=[0,0,0];
@@ -289,6 +348,12 @@
             c=blend(c,trail===0?[170,255,190]:[0,190,75],alpha);
           }
         }
+        if(state.overlay==='scanline'&&state.diagnostic==='none'){
+          const trail=(scanRow-y+height)%height;
+          const alpha=trail===0?190:trail===1?100:trail===2?40:0;
+          if(alpha)c=blend(c,[60,180,255],alpha/255);
+        }
+        for(const [color,alpha] of deposits.get(i)||[])c=blend(c,color,alpha);
         if(state.textActive&&state.diagnostic==='none'&&now>=boopUntil){
           const coverage=textCoverage(x,y-Math.floor((height-7)/2));
           if(coverage>0)c=blend(c,effect(state.multicolor?
@@ -345,7 +410,8 @@
           if(payload.audioMode!==undefined&&(payload.audioMode<0||payload.audioMode>4))return failure('Invalid audio mode');
           if(['eyeMood','mouthMood'].some(key=>payload[key]!==undefined&&
              payload[key]!=='follow'&&!names.slice(0,8).includes(payload[key]))||
-             payload.overlay!==undefined&&!['none','rain'].includes(payload.overlay))
+             payload.overlay!==undefined&&
+               !['none','rain','scanline','sparkles','embers'].includes(payload.overlay))
             return failure('Invalid face layer or overlay');
           const ranges={sensitivity:[25,300],bassBoost:[0,200],smoothing:[0,95],
             barPlacement:[0,2],expressionSlot:[0,3],eyeOpen:[10,140],
@@ -356,6 +422,7 @@
              (!Number.isInteger(payload[k])||payload[k]<lo||payload[k]>hi)))
             return failure('Invalid audio or expression setting');
           const resized=payload.panels!==undefined&&payload.panels!==state.panels;
+          const changedOverlay=payload.overlay!==undefined&&payload.overlay!==state.overlay;
           if(payload.expressionSlot!==undefined&&payload.expressionSlot!==state.expressionSlot)
             Object.assign(state,Object.fromEntries(expressionFields.map(k=>
               [k,expressionSlots[payload.expressionSlot][k]])));
@@ -367,6 +434,7 @@
               (state.panels===2?'ws32':'ws16'));
           if(payload.face!==undefined){state.textActive=false;state.diagnostic='none';boopUntil=0}
           if(resized){textPosition=width();artwork.length=count();disabled=new Set([...disabled].filter(i=>i<count()))}
+          if(resized||changedOverlay)resetOverlay();
         }
         return reply(stateCopy());
       case 'studio':

@@ -3,6 +3,7 @@
 #include "../include/FaceSimulation.h"
 #include "../include/FaceSimulation/Effects.h"
 #include "../include/FaceSimulation/MatrixRain.h"
+#include "../include/FaceSimulation/LightOverlays.h"
 #include "../include/AudioSpectrum.h"
 #include "../include/AudioTuning.h"
 #include "../include/TextScroller.h"
@@ -91,6 +92,28 @@ int main(int argc, char** argv) {
   for(int y=0;y<32;++y)for(int x=0;x<128;++x)
     assert(rainA.strength(x,y)==rainB.strength(x,y));
   assert(rainA.strength(128,5)==0 && rainA.strength(-1,5)==0);
+  Scanline sweep;
+  sweep.reset();
+  assert(sweep.strength(0,16)==190 && sweep.strength(15,16)==100);
+  sweep.advance(110,16);
+  assert(sweep.strength(2,16)==190 && sweep.strength(0,16)==40);
+  assert(sweep.strength(-1,16)==0 && sweep.strength(16,16)==0);
+  for (auto mode : {LightParticles::Sparkles,LightParticles::Embers}) {
+    LightParticles first,second;
+    first.reset(128,32,9821,mode);second.reset(128,32,9821,mode);
+    int visible=0;
+    for(int frame=0;frame<300;++frame) {
+      first.advance(33);second.advance(33);
+      for(int i=0;i<LightParticles::Count;++i) {
+        assert(first.x(i)==second.x(i) && first.y(i)==second.y(i));
+        assert(first.strength(i)==second.strength(i));
+        assert(first.x(i)>=0 && first.x(i)<128);
+        assert(first.y(i)>=0 && first.y(i)<32);
+        visible+=first.strength(i)>0;
+      }
+    }
+    assert(visible>0 && first.strength(-1)==0 && first.strength(12)==0);
+  }
   settle(s,Neutral,1,-1);
   assert(distance(neutral,frame(s))>1000); // manual gaze moves the entire visor shape
   settle(s,Neutral);

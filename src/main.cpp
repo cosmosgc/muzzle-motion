@@ -16,6 +16,7 @@
 #include "FaceSimulation.h"
 #include "FaceSimulation/Effects.h"
 #include "FaceSimulation/MatrixRain.h"
+#include "FaceSimulation/LightOverlays.h"
 #include "FaceSimulation/StudioUpload.h"
 #include "TextScroller.h"
 
@@ -45,6 +46,8 @@ CRGB sceneFrame[MAX_COUNT] = {}, transitionFrame[MAX_COUNT] = {};
 facefx::Simulation simulation;
 facefx::Simulation mouthSimulation;
 facefx::MatrixRain rain;
+facefx::Scanline scanline;
+facefx::LightParticles particles;
 facefx::studio::Project studioProject = {};
 facefx::studio::Prepared studioFrame = {};
 bool studioLoaded = false;
@@ -237,6 +240,25 @@ bool hexColor(const String& s) {
 }
 CRGB rgb(const String& s) { return CRGB(strtoul(s.c_str(), nullptr, 16)); }
 void point(int x, int y, CRGB c) { if (x >= 0 && x < width() && y >= 0 && y < H) pixels[y * width() + x] = c; }
+void overlayPoint(int x, int y, CRGB color, uint8_t alpha) {
+  if (alpha && x >= 0 && x < width() && y >= 0 && y < H)
+    pixels[y * width() + x] = blend(pixels[y * width() + x], color, alpha);
+}
+const char* overlayName(int mode) {
+  const char* const names[] = {"none", "rain", "scanline", "sparkles", "embers"};
+  return mode >= 0 && mode < 5 ? names[mode] : "none";
+}
+int overlayIndex(const String& name) {
+  for (int i = 0; i < 5; ++i) if (name == overlayName(i)) return i;
+  return -1;
+}
+void resetOverlay() {
+  if (overlayMode == 1) rain.reset(width(), esp_random());
+  else if (overlayMode == 2) scanline.reset();
+  else if (overlayMode >= 3)
+    particles.reset(width(), H, esp_random(),
+      overlayMode == 3 ? facefx::LightParticles::Sparkles : facefx::LightParticles::Embers);
+}
 facefx::Color floatColor(const String& value) {
   CRGB c = rgb(value);
   return facefx::Color(c.r, c.g, c.b);
@@ -371,6 +393,30 @@ void render(uint32_t now) {
       if (alpha) pixels[y*w+x] = blend(pixels[y*w+x],
                                       alpha > 200 ? CRGB(170,255,190) : CRGB(0,190,75), alpha);
     }
+  } else if (overlayMode == 2) {
+    scanline.advance((uint32_t)(dt * 1000 * overlaySpeed / 100), H);
+    for (int y = 0; y < H; ++y) {
+      uint8_t alpha = scanline.strength(y, H);
+      if (alpha) for (int x = 0; x < w; ++x)
+        overlayPoint(x, y, CRGB(60, 180, 255), alpha);
+    }
+  } else if (overlayMode == 3 || overlayMode == 4) {
+    particles.advance((uint32_t)(dt * 1000 * overlaySpeed / 100));
+    bool sparkle = overlayMode == 3;
+    for (int i = 0; i < facefx::LightParticles::Count; ++i) {
+      int x = particles.x(i), y = particles.y(i);
+      uint8_t alpha = particles.strength(i);
+      CRGB color = sparkle ? CRGB(255, 220, 255) : CRGB(255, 100, 18);
+      overlayPoint(x, y, color, alpha);
+      if (alpha > 80) {
+        CRGB halo = sparkle ? CRGB(130, 55, 220) : CRGB(180, 35, 0);
+        uint8_t dim = alpha / 5;
+        overlayPoint(x - 1, y, halo, dim);
+        overlayPoint(x + 1, y, halo, dim);
+        overlayPoint(x, y - 1, halo, dim);
+        overlayPoint(x, y + 1, halo, dim);
+      }
+    }
   }
   if (textActive && !booped) {
     for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x) {
@@ -453,7 +499,7 @@ void state() {
   d["shader"] = shader; d["audioMode"] = audioMode;
   d["eyeMood"] = moodName(eyePreset); d["mouthMood"] = moodName(mouthPreset);
   d["eyeSpeed"] = eyeSpeed; d["mouthSpeed"] = mouthSpeed;
-  d["overlay"] = overlayMode ? "rain" : "none";
+  d["overlay"] = overlayName(overlayMode);
   d["overlaySpeed"] = overlaySpeed;
   d["demoLevel"] = demoLevel;
   d["sensitivity"] = sensitivity; d["bassBoost"] = bassBoost;
@@ -642,7 +688,8 @@ void update() {
   int nextEye = object["eyeMood"].isUnbound() ? eyePreset : moodIndex(d["eyeMood"].as<String>());
   int nextMouth = object["mouthMood"].isUnbound() ? mouthPreset : moodIndex(d["mouthMood"].as<String>());
   int nextEyeSpeed = d["eyeSpeed"] | eyeSpeed, nextMouthSpeed = d["mouthSpeed"] | mouthSpeed;
-  String nextOverlay = d["overlay"] | (overlayMode ? "rain" : "none");
+  String nextOverlay = d["overlay"] | overlayName(overlayMode);
+  int nextOverlayMode = overlayIndex(nextOverlay);
   int nextOverlaySpeed = d["overlaySpeed"] | overlaySpeed;
   Expression nextExpr = nextSlot >= 0 && nextSlot < 4 && nextSlot != expressionSlot ?
                         expressions[nextSlot] : liveExpression;
@@ -665,7 +712,7 @@ void update() {
        nextEye < -1 || nextMouth < -1 ||
        nextEyeSpeed < 25 || nextEyeSpeed > 300 ||
        nextMouthSpeed < 25 || nextMouthSpeed > 300 ||
-       (nextOverlay != "none" && nextOverlay != "rain") ||
+        nextOverlayMode < 0 ||
        nextOverlaySpeed < 25 || nextOverlaySpeed > 300 ||
       !isfinite(lx) || !isfinite(ly) || lx < -1 || lx > 1 || ly < -1 || ly > 1) {
     error("Invalid settings"); return;
@@ -676,9 +723,9 @@ void update() {
   }
   if (f == "studio" && face != "studio") eyesClockMs=mouthClockMs=0;
   face = f; color = c; brightness = b; speed = s;
-  if (nextPanels != panels) {
+  bool resized = nextPanels != panels;
+  if (resized) {
     panels = nextPanels; display.setPanels(panels);
-    rain.reset(width(),esp_random());
     memset(sceneFrame, 0, sizeof sceneFrame);
     memset(transitionFrame, 0, sizeof transitionFrame);
     textPosition = width();
@@ -687,8 +734,9 @@ void update() {
   shader = nextShader; audioMode = nextAudio; demoLevel = nextDemo;
   eyePreset = nextEye; mouthPreset = nextMouth;
   eyeSpeed = nextEyeSpeed; mouthSpeed = nextMouthSpeed;
-  if (overlayMode == 0 && nextOverlay == "rain") rain.reset(width(),esp_random());
-  overlayMode = nextOverlay == "rain" ? 1 : 0;
+  bool resetEffect = nextOverlayMode != overlayMode || resized;
+  overlayMode = nextOverlayMode;
+  if (resetEffect) resetOverlay();
   overlaySpeed = nextOverlaySpeed;
   sensitivity = nextSensitivity; bassBoost = nextBass;
   smoothing = nextSmoothing; barPlacement = nextPlacement;
@@ -890,7 +938,7 @@ void setup() {
   mouthPreset = constrain(prefs.getInt("mouthMood", -1), -1, 7);
   eyeSpeed = constrain(prefs.getInt("eyeRate", 100), 25, 300);
   mouthSpeed = constrain(prefs.getInt("mouthRate", 100), 25, 300);
-  overlayMode = constrain(prefs.getInt("overlay", 0), 0, 1);
+  overlayMode = constrain(prefs.getInt("overlay", 0), 0, 4);
   overlaySpeed = constrain(prefs.getInt("overlayRate", 100), 25, 300);
   audioMode = constrain(prefs.getInt("audioMode", 0), 0, 2);
   demoLevel = constrain(prefs.getInt("demoLevel", 0), 0, 100);
@@ -986,7 +1034,7 @@ void setup() {
   uint32_t simulationSeed = esp_random();
   simulation.seed(simulationSeed);
   mouthSimulation.seed(simulationSeed);
-  rain.reset(width(),esp_random());
+  resetOverlay();
   simulationAt = millis();
   startupAt = simulationAt;
   smoothPrimary = floatColor(color); smoothAccent = floatColor(accent);

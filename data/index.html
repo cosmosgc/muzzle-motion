@@ -175,8 +175,9 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
   <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
   <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
-  <label>Procedural overlay <select id="overlay"><option value="none">Off</option><option value="rain">Matrix rain (per-column)</option></select></label>
+  <label>Procedural overlay <select id="overlay"><option value="none">Off</option><option value="rain">Matrix rain</option><option value="scanline">Scanline sweep</option><option value="sparkles">Sparkles</option><option value="embers">Rising embers</option></select></label>
   <label>Overlay speed <output id="overlaySpeedLabel">100%</output><input id="overlaySpeed" type="range" min="25" max="300" step="25" value="100"></label>
+  <p class="hint">Overlays use bounded column, row or particle state, not extra image buffers. Text and audio remain above them.</p>
   <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option><option value="4">Phone mic (Android app)</option></select></label>
   <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
   <label>Sensitivity <output id="sensitivityLabel">100%</output><input id="sensitivity" type="range" min="25" max="300" value="100"></label>
