@@ -90,6 +90,7 @@ uint8_t currentBands[audiofx::Bands] = {}, phoneBands[audiofx::Bands] = {};
 uint32_t phonePacketAt = 0;
 NimBLECharacteristic* bleControl = nullptr;
 NimBLECharacteristic* bleStatus = nullptr;
+NimBLECharacteristic* bleCatalog = nullptr;
 portMUX_TYPE bleCommandMux = portMUX_INITIALIZER_UNLOCKED;
 char bleCommand[1024] = {};
 volatile bool bleCommandPending = false;
@@ -151,6 +152,7 @@ bool studioCompatible() {
 const char* const BLE_SERVICE_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670000";
 const char* const BLE_CONTROL_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670001";
 const char* const BLE_STATUS_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670002";
+const char* const BLE_CATALOG_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670003";
 const char* overlayName(int mode);
 void bleReply(bool ok,const char* message) {
   if(!bleStatus)return;
@@ -161,8 +163,21 @@ void bleReply(bool ok,const char* message) {
   d["overlay"]=overlayName(overlayMode);d["overlaySpeed"]=overlaySpeed;
   d["overlayIntensity"]=overlayIntensity;d["mouthStyle"]=mouthStyle;
   d["mouthWidth"]=mouthWidth;d["mouthThickness"]=mouthThickness;
+  d["activeFace"]=reacting?"boop":face.c_str();
   String payload;serializeJson(d,payload);
   bleStatus->setValue(payload.c_str());bleStatus->notify();
+}
+void fillBleCatalog() {
+  JsonDocument d;
+  d["version"]=1;
+  JsonArray moods=d["moods"].to<JsonArray>();
+  for(int i=0;i<8;++i)moods.add(names[i]);
+  JsonArray overlays=d["overlays"].to<JsonArray>();
+  for(int i=0;i<9;++i)overlays.add(overlayName(i));
+  JsonArray mouths=d["mouthStyles"].to<JsonArray>();
+  for(const char* name:{"Visor","Fangs","Slit","Legacy"})mouths.add(name);
+  String payload;serializeJson(d,payload);
+  bleCatalog->setValue(payload.c_str());
 }
 class BleControlCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* characteristic) override {
@@ -191,13 +206,17 @@ void startBleControls() {
   bleControl=service->createCharacteristic(BLE_CONTROL_UUID,NIMBLE_PROPERTY::WRITE);
   bleStatus=service->createCharacteristic(BLE_STATUS_UUID,
                                            NIMBLE_PROPERTY::READ|NIMBLE_PROPERTY::NOTIFY);
+  bleCatalog=service->createCharacteristic(BLE_CATALOG_UUID,NIMBLE_PROPERTY::READ);
   bleControl->setCallbacks(new BleControlCallbacks());
   bleStatus->setValue("{\"ok\":true,\"message\":\"Muzzle Motion ready\"}");
+  fillBleCatalog();
   service->start();
   bleReply(true,"Ready");
   NimBLEAdvertising* advertising=NimBLEDevice::getAdvertising();
   advertising->setName("MuzzleMotion");
   advertising->addServiceUUID(BLE_SERVICE_UUID);
+  // The 128-bit UUID fills the advertisement; keep the full name in scan response.
+  advertising->setScanResponse(true);
   advertising->start();
 }
 void startHotspot() {
@@ -892,9 +911,16 @@ void update() {
   blink = d["blink"] | blink; blackout = d["blackout"] | blackout;
   reactions = d["reactions"] | reactions;
   if (blackout || !reactions) reacting = false;
-  if(d["boopNow"]|false)triggerBoop(millis());
+  bool boopRequested=d["boopNow"]|false;
+  if(boopRequested) {
+    // BLE manual boops bypass the sensor cooldown; Wi-Fi state patches stay unchanged.
+    if(processingBle)boopSeen=false;
+    triggerBoop(millis());
+  }
   dirty = true;
-  if(processingBle)bleReply(true,"Updated");
+  if(processingBle)bleReply(!boopRequested||reacting,
+                            boopRequested?(reacting?"Boop":
+                              !reactions?"Reactions off":blackout?"Blackout":"Diagnostics"):"Updated");
   else state();
 }
 void save() {

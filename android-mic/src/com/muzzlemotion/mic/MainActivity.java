@@ -35,6 +35,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.UUID;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -48,6 +50,7 @@ public final class MainActivity extends Activity {
     private static final UUID BLE_SERVICE=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670000");
     private static final UUID BLE_CONTROL=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670001");
     private static final UUID BLE_STATUS=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670002");
+    private static final UUID BLE_CATALOG=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670003");
     private static final UUID CCCD=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private volatile boolean running = false;
     private Thread worker;
@@ -62,6 +65,8 @@ public final class MainActivity extends Activity {
     private TextView bleStatus;
     private Button bleConnect;
     private SeekBar brightnessControl;
+    private LinearLayout moodsContainer, overlaysContainer, mouthsContainer;
+    private volatile boolean catalogLoaded=false;
     private boolean scanning=false;
     private final Handler mainHandler=new Handler(Looper.getMainLooper());
     private final Runnable stopScan=()->finishScan();
@@ -84,37 +89,15 @@ public final class MainActivity extends Activity {
         bleConnect.setText("Find Muzzle Motion over BLE");
         bleConnect.setOnClickListener(v->{if(gatt!=null)disconnectBle();else requestBleScan();});
         page.addView(bleConnect);
-        page.addView(label("Mood",14,0xFFAABCCA));
-        String[] moodNames={"happy","neutral","angry","sad","sleepy","surprised","wink","heart"};
-        for(int start=0;start<moodNames.length;start+=4){
-            LinearLayout moods=new LinearLayout(this);
-            for(int i=start;i<Math.min(start+4,moodNames.length);i++){
-                String mood=moodNames[i];
-                moods.addView(actionButton(mood,()->sendBle("{\"face\":\""+mood+"\"}")),
-                    new LinearLayout.LayoutParams(0,-2,1));
-            }
-            page.addView(moods);
-        }
-        page.addView(label("Overlay",14,0xFFAABCCA));
-        String[] overlayNames={"none","blush","energy","electric","circuit"};
-        for(int start=0;start<overlayNames.length;start+=3){
-            LinearLayout overlays=new LinearLayout(this);
-            for(int i=start;i<Math.min(start+3,overlayNames.length);i++){
-                String overlay=overlayNames[i];
-                overlays.addView(actionButton(overlay,()->sendBle("{\"overlay\":\""+overlay+"\"}")),
-                    new LinearLayout.LayoutParams(0,-2,1));
-            }
-            page.addView(overlays);
-        }
-        page.addView(label("Mouth style",14,0xFFAABCCA));
-        LinearLayout mouths=new LinearLayout(this);
-        mouths.addView(actionButton("Visor",()->sendBle("{\"mouthStyle\":0}")),
-            new LinearLayout.LayoutParams(0,-2,1));
-        mouths.addView(actionButton("Fangs",()->sendBle("{\"mouthStyle\":1}")),
-            new LinearLayout.LayoutParams(0,-2,1));
-        mouths.addView(actionButton("Slit",()->sendBle("{\"mouthStyle\":2}")),
-            new LinearLayout.LayoutParams(0,-2,1));
-        page.addView(mouths);
+        page.addView(label("Mood (provided by ESP32)",14,0xFFAABCCA));
+        moodsContainer=new LinearLayout(this);moodsContainer.setOrientation(LinearLayout.VERTICAL);
+        page.addView(moodsContainer);
+        page.addView(label("Overlay (provided by ESP32)",14,0xFFAABCCA));
+        overlaysContainer=new LinearLayout(this);overlaysContainer.setOrientation(LinearLayout.VERTICAL);
+        page.addView(overlaysContainer);
+        page.addView(label("Mouth style (provided by ESP32)",14,0xFFAABCCA));
+        mouthsContainer=new LinearLayout(this);mouthsContainer.setOrientation(LinearLayout.VERTICAL);
+        page.addView(mouthsContainer);
         page.addView(label("Brightness",14,0xFFAABCCA));
         brightnessControl=new SeekBar(this);
         brightnessControl.setMax(100);brightnessControl.setProgress(20);
@@ -126,6 +109,7 @@ public final class MainActivity extends Activity {
             }
         });
         page.addView(brightnessControl);
+        page.addView(actionButton("Enable boop reactions",()->sendBle("{\"reactions\":true}")));
         page.addView(actionButton("Boop ♥",()->sendBle("{\"boopNow\":true}")));
         page.addView(label("Only BLE control is used; the ESP32 does not receive phone media audio. " +
             "Wi-Fi stays available for the dashboard and phone-mic feature.",13,0xFFAABCCA));
@@ -159,6 +143,39 @@ public final class MainActivity extends Activity {
     private Button actionButton(String text,Runnable action) {
         Button button=new Button(this);button.setText(text);
         button.setOnClickListener(v->action.run());return button;
+    }
+    private void addOptions(LinearLayout container,JSONArray items,int perRow,String setting)
+        throws org.json.JSONException {
+        container.removeAllViews();
+        LinearLayout row=null;
+        for(int i=0;i<items.length();i++){
+            if(i%perRow==0){
+                row=new LinearLayout(this);
+                container.addView(row);
+            }
+            final String value=items.getString(i);
+            final int index=i;
+            String label=value.substring(0,1).toUpperCase()+value.substring(1);
+            row.addView(actionButton(label,()->sendBle("{\""+setting+"\":"+
+                ("mouthStyle".equals(setting)?Integer.toString(index):JSONObject.quote(value))+"}")),
+                new LinearLayout.LayoutParams(0,-2,1));
+        }
+    }
+    private void showBleCatalog(String payload){
+        try{
+            JSONObject data=new JSONObject(payload);
+            if(data.getInt("version")!=1)throw new org.json.JSONException("Unsupported BLE catalog version");
+            JSONArray moods=data.getJSONArray("moods"),overlays=data.getJSONArray("overlays");
+            JSONArray mouths=data.getJSONArray("mouthStyles");
+            if(moods.length()==0||overlays.length()==0||mouths.length()==0)
+                throw new org.json.JSONException("Empty BLE catalog");
+            addOptions(moodsContainer,moods,4,"face");
+            addOptions(overlaysContainer,overlays,3,"overlay");
+            addOptions(mouthsContainer,mouths,3,"mouthStyle");
+            catalogLoaded=true;
+        }catch(Exception error){
+            bleStatus.setText("Cannot load BLE options: "+error.getMessage());
+        }
     }
 
     private String[] blePermissions(){
@@ -219,6 +236,7 @@ public final class MainActivity extends Activity {
     private void connectBle(BluetoothDevice device){
         if(!scanning)return;
         finishScan();
+        catalogLoaded=false;
         runOnUiThread(()->bleStatus.setText("Connecting to MuzzleMotion…"));
         try{gatt=device.connectGatt(this,false,gattCallback,BluetoothDevice.TRANSPORT_LE);}
         catch(SecurityException error){runOnUiThread(()->bleStatus.setText("Bluetooth permission denied."));}
@@ -231,7 +249,13 @@ public final class MainActivity extends Activity {
                     if(!connection.requestMtu(256))connection.discoverServices();
                 }catch(SecurityException ignored){connection.discoverServices();}
             }else if(newState==BluetoothProfile.STATE_DISCONNECTED){
-                runOnUiThread(()->{bleStatus.setText("BLE disconnected.");bleConnect.setText("Find Muzzle Motion over BLE");});
+                runOnUiThread(()->{
+                    catalogLoaded=false;
+                    moodsContainer.removeAllViews();overlaysContainer.removeAllViews();
+                    mouthsContainer.removeAllViews();
+                    bleStatus.setText("BLE disconnected.");
+                    bleConnect.setText("Find Muzzle Motion over BLE");
+                });
                 connection.close();if(gatt==connection)gatt=null;controlCharacteristic=null;
             }
         }
@@ -243,7 +267,8 @@ public final class MainActivity extends Activity {
             BluetoothGattService service=connection.getService(BLE_SERVICE);
             BluetoothGattCharacteristic control=service==null?null:service.getCharacteristic(BLE_CONTROL);
             BluetoothGattCharacteristic state=service==null?null:service.getCharacteristic(BLE_STATUS);
-            if(status!=BluetoothGatt.GATT_SUCCESS||control==null||state==null){
+            BluetoothGattCharacteristic catalog=service==null?null:service.getCharacteristic(BLE_CATALOG);
+            if(status!=BluetoothGatt.GATT_SUCCESS||control==null||state==null||catalog==null){
                 runOnUiThread(()->bleStatus.setText("Device service mismatch; update the ESP32 firmware."));
                 try{connection.disconnect();}catch(SecurityException ignored){}
                 connection.close();gatt=null;return;
@@ -254,8 +279,8 @@ public final class MainActivity extends Activity {
                 BluetoothGattDescriptor descriptor=state.getDescriptor(CCCD);
                 if(descriptor!=null){
                     descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                    connection.writeDescriptor(descriptor);
-                }else connection.readCharacteristic(state);
+                    if(!connection.writeDescriptor(descriptor))connection.readCharacteristic(catalog);
+                }else connection.readCharacteristic(catalog);
             }catch(SecurityException ignored){}
             runOnUiThread(()->{bleConnect.setText("Disconnect BLE");
                 bleStatus.setText("Connected over BLE. Wi-Fi remains available.");});
@@ -269,7 +294,15 @@ public final class MainActivity extends Activity {
         }
         @Override public void onCharacteristicRead(BluetoothGatt connection,
                                                     BluetoothGattCharacteristic characteristic,int status){
-            if(status==BluetoothGatt.GATT_SUCCESS&&BLE_STATUS.equals(characteristic.getUuid())){
+            if(BLE_CATALOG.equals(characteristic.getUuid())){
+                if(status==BluetoothGatt.GATT_SUCCESS){
+                    String payload=new String(characteristic.getValue(),StandardCharsets.UTF_8);
+                    runOnUiThread(()->showBleCatalog(payload));
+                }else runOnUiThread(()->bleStatus.setText("Could not read BLE option list."));
+                BluetoothGattService service=connection.getService(BLE_SERVICE);
+                BluetoothGattCharacteristic state=service==null?null:service.getCharacteristic(BLE_STATUS);
+                if(state!=null)connection.readCharacteristic(state);
+            }else if(status==BluetoothGatt.GATT_SUCCESS&&BLE_STATUS.equals(characteristic.getUuid())){
                 String payload=new String(characteristic.getValue(),StandardCharsets.UTF_8);
                 runOnUiThread(()->showBleStatus(payload));
             }
@@ -281,20 +314,21 @@ public final class MainActivity extends Activity {
         }
         @Override public void onDescriptorWrite(BluetoothGatt connection,
                                                  BluetoothGattDescriptor descriptor,int status){
-            if(CCCD.equals(descriptor.getUuid())&&status==BluetoothGatt.GATT_SUCCESS){
+            if(CCCD.equals(descriptor.getUuid())){
                 BluetoothGattService service=connection.getService(BLE_SERVICE);
-                BluetoothGattCharacteristic state=service==null?null:service.getCharacteristic(BLE_STATUS);
-                if(state!=null)connection.readCharacteristic(state);
+                BluetoothGattCharacteristic catalog=service==null?null:service.getCharacteristic(BLE_CATALOG);
+                if(catalog!=null)connection.readCharacteristic(catalog);
             }
         }
     };
 
     private void showBleStatus(String payload){
+        if(!catalogLoaded)return; // Do not hide a catalog read/parse error.
         try{
             org.json.JSONObject state=new org.json.JSONObject(payload);
             if(state.has("brightness"))brightnessControl.setProgress(state.getInt("brightness"));
             bleStatus.setText((state.optBoolean("ok",true)?"Connected":"Rejected")+
-                " · "+state.optString("face","face")+
+                " · "+state.optString("activeFace",state.optString("face","face"))+
                 " · brightness "+state.optInt("brightness",brightnessControl.getProgress())+"%"+
                 (state.has("message")?" · "+state.optString("message"):""));
         }catch(Exception ignored){bleStatus.setText(payload);}

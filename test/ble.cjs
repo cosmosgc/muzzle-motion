@@ -13,8 +13,9 @@ const dashboard=read('data/index.html');
 const service='89f1a4b0-32c7-4c1c-9b3e-1d6f70670000';
 const control='89f1a4b0-32c7-4c1c-9b3e-1d6f70670001';
 const status='89f1a4b0-32c7-4c1c-9b3e-1d6f70670002';
+const catalog='89f1a4b0-32c7-4c1c-9b3e-1d6f70670003';
 
-for(const uuid of [service,control,status]){
+for(const uuid of [service,control,status,catalog]){
   assert(firmware.includes(uuid),`firmware UUID ${uuid}`);
   assert(app.includes(uuid),`Android UUID ${uuid}`);
 }
@@ -32,6 +33,26 @@ assert.match(app,/requestMtu\(256\)/);
 assert.match(app,/\\"boopNow\\":true/);
 assert.match(app,/BLUETOOTH_SCAN/);
 assert.match(app,/BLUETOOTH_CONNECT/);
+assert.match(firmware,/bleCatalog=service->createCharacteristic\(BLE_CATALOG_UUID,NIMBLE_PROPERTY::READ\)/);
+assert.match(firmware,/advertising->setScanResponse\(true\)/);
+assert.match(firmware,/for\(int i=0;i<9;\+\+i\)overlays\.add\(overlayName\(i\)\)/);
+assert.match(firmware,/if\(boopRequested\) \{\s*\/\/[^\n]*\s*if\(processingBle\)boopSeen=false;\s*triggerBoop\(millis\(\)\)/,
+  'explicit boop must not inherit the proximity sensor cooldown');
+assert.match(app,/getJSONArray\("moods"\)/);
+assert.match(app,/getJSONArray\("mouthStyles"\)/);
+assert.match(app,/addOptions\(overlaysContainer,overlays,3,"overlay"\)/);
+assert.match(app,/connection\.readCharacteristic\(catalog\)/);
+const list=source=>[...source.matchAll(/"([^"]+)"/g)].map(m=>m[1]);
+const moodSource=firmware.match(/const char\* names\[\] = \{([^}]+)\}/)[1];
+const overlaySource=firmware.match(/const char\* const names\[\] = \{([^}]+)\}/)[1];
+const mouthSource=firmware.match(/for\(const char\* name:\{([^}]+)\}\)/)[1];
+const moods=list(moodSource).slice(0,8),overlays=list(overlaySource),mouthStyles=list(mouthSource);
+assert.equal(moods.length,8);
+assert.deepEqual(overlays,['none','rain','scanline','sparkles','embers',
+  'blush','energy','electric','circuit']);
+assert.equal(mouthStyles.length,4);
+const catalogBytes=Buffer.byteLength(JSON.stringify({version:1,moods,overlays,mouthStyles}));
+assert(catalogBytes<=252,`catalog (${catalogBytes} B) must fit negotiated BLE MTU 255`);
 assert.match(build,/jar\.exe" cf build\\app\.jar -C build\\apk-classes com\\muzzlemotion\\mic/,
   'APK must package generated callback/anonymous classes, not just MainActivity.class');
 assert.match(build,/javac\.exe".* -d build\\apk-classes /,
@@ -39,4 +60,4 @@ assert.match(build,/javac\.exe".* -d build\\apk-classes /,
 assert.doesNotMatch(dashboard,/Bluetooth music \(A2DP\)|MuzzleMotion-Audio/);
 assert.match(dashboard,/Phone mic \(Android app\)/,
   'Wi-Fi phone-mic feature remains available');
-console.log('PASS: BLE UUID contract, Android scan/control permissions, reconnect, A2DP removal, Wi-Fi mic retained');
+console.log(`PASS: BLE catalog ${moods.length} moods/${overlays.length} overlays/${mouthStyles.length} mouths (${catalogBytes} B), manual boop, Android permissions/reconnect, Wi-Fi mic retained`);
