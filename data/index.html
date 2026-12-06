@@ -216,15 +216,14 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <label>Overlay speed <output id="overlaySpeedLabel">100%</output><input id="overlaySpeed" type="range" min="25" max="300" step="25" value="100"></label>
   <label>Overlay opacity <output id="overlayIntensityLabel">100%</output><input id="overlayIntensity" type="range" min="0" max="100" value="100"></label>
   <p class="hint">Overlays use bounded column, row or particle state, not extra image buffers. Text and audio remain above them.</p>
-  <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option><option value="4">Phone mic (Android app)</option></select></label>
+  <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="4">Phone mic (Android app)</option></select></label>
   <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
   <label>Sensitivity <output id="sensitivityLabel">100%</output><input id="sensitivity" type="range" min="25" max="300" value="100"></label>
   <label>Bass emphasis <output id="bassBoostLabel">100%</output><input id="bassBoost" type="range" min="0" max="200" value="100"></label>
   <label>Release smoothing <output id="smoothingLabel">72%</output><input id="smoothing" type="range" min="0" max="95" value="72"></label>
   <label>Bar placement <select id="barPlacement"><option value="0">Bottom</option><option value="1">Top</option><option value="2">Top &amp; bottom</option></select></label>
-  <p class="hint">Tuning applies to demo, analog, Bluetooth and Android phone-mic bands. 100% bass and sensitivity are neutral; 0% smoothing drops immediately, higher values fall more slowly.</p>
+  <p class="hint">Tuning applies to demo, analog and Android phone-mic bands. BLE controls do not stream audio. 100% bass and sensitivity are neutral; 0% smoothing drops immediately, higher values fall more slowly.</p>
   <p class="hint">Analog mode needs a biased, 3.3 V-safe microphone output on GPIO34 (ADC1). Never connect raw microphones or 5 V signals directly.</p>
-  <p class="warning">Bluetooth music: pair your phone to <strong>MuzzleMotion-Audio</strong> while this mode is on. This receives music for visualization but does not play it. Your phone may stop using its own speaker unless its OS supports dual audio output.</p>
   <p class="hint">For speaker playback, choose <strong>Phone mic</strong> and run the Android companion app from <code>android-mic/</code> on the same Wi‑Fi. It listens through the phone microphone and sends 16 frequency bands over your local network; it does not capture the internal media stream. Keep the app open while using it. Android audio routing may vary by device.</p>
   <button id="startup">Replay startup reveal</button>
 </section>
@@ -374,7 +373,7 @@ async function refresh(){
     const [s,info,net]=await Promise.all([api('state'),api('status'),api('network')]);
     apply(s);
     $('deviceInfo').textContent=`IP ${info.ip} · ${Number(info.fps).toFixed(1)} FPS · Render ${Number(info.renderMs).toFixed(1)} ms · Uptime ${Math.floor(info.uptimeMs/1000)}s · Free heap ${Math.round(info.freeHeap/1024)} KiB · Min heap ${Math.round((info.minFreeHeap??info.freeHeap)/1024)} KiB · Clients ${info.clients} · Sensor ${info.sensorActive?'triggered':'idle'}`;
-    $('networkInfo').textContent=`${net.mode==='station'?'Connected to '+net.ssid:net.mode==='connecting'?'Joining '+net.ssid:'Recovery hotspot '+net.hotspot} · IP ${net.ip} · Bluetooth ${net.bluetooth}`;
+    $('networkInfo').textContent=`${net.mode==='station'?'Connected to '+net.ssid:net.mode==='connecting'?'Joining '+net.ssid:'Recovery hotspot '+net.hotspot} · IP ${net.ip} · BLE ${net.bluetooth}`;
     $('connection').textContent=net.mode==='station'?'LAN online':net.mode==='connecting'?'Joining Wi-Fi':'Hotspot';
     if(document.activeElement!==$('networkSsid'))$('networkSsid').value=net.ssid;
     status('Connected');

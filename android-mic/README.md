@@ -1,8 +1,11 @@
 # Muzzle Motion Mic for Android
 
-This companion app turns **phone microphone** input into 16 frequency bands and
-sends only band levels (0–100), not raw audio or recordings, to the ESP32 over
-local Wi‑Fi. It does **not** use Bluetooth or request audio playback focus.
+This companion app includes BLE face controls and an optional **phone microphone**
+mode. BLE controls moods, overlays, mouth style, brightness and boop reactions;
+they do not connect as an audio device or affect phone playback. The mic feature
+turns microphone input into 16 frequency bands and sends only band levels
+(0–100), not raw audio or recordings, to the ESP32 over local Wi‑Fi. It does not
+request audio playback focus.
 Music may continue on your phone speaker, but Android's routing, noise
 suppression and echo handling vary by device; this cannot be guaranteed.
 
@@ -15,11 +18,14 @@ suppression and echo handling vary by device; this cannot be guaranteed.
 2. Copy the APK to your phone and install it, or connect a phone by USB and
    run `adb install -r build/MuzzleMotionMic.apk`. Android may ask you to permit
    installing an APK from this source. Do not install an untrusted copy.
-3. Flash the latest ESP32 firmware **and** filesystem image. Open its
-   dashboard's Effects tab and select **Phone mic (Android app)**. Put your
-   phone on the ESP32 hotspot, or preferably put both phone and ESP32 on the
-   same trusted home Wi‑Fi to keep online music available.
-4. In the app, enter the device's private IPv4 address (default
+3. Flash the latest ESP32 firmware **and** filesystem image. Open the app and
+   tap **Find Muzzle Motion over BLE**; grant nearby-device permission and select
+   mood/overlay/brightness controls. This uses BLE GATT, not Bluetooth audio.
+   Wi‑Fi remains enabled and its dashboard/API are unchanged.
+4. For phone-mic bars, separately select **Phone mic (Android app)** in the
+   dashboard's Effects tab. Put your phone on the ESP32 hotspot, or preferably
+   put both devices on the same trusted home Wi‑Fi to keep online music available.
+5. In the app, enter the device's private IPv4 address (default
    `192.168.4.1`; on home Wi‑Fi read the station IP in the ESP32 serial
    monitor or dashboard Network tab). Tap **Start microphone spectrum**,
    grant mic permission, and leave the app visible. Stop recording before

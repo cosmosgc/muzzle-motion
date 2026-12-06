@@ -202,8 +202,8 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(state.aaMode,2);
   el('audioMode').value='1';el('audioMode').onchange();await run('queue');
   assert.equal(state.audioMode,1);
-  el('audioMode').value='3';el('audioMode').onchange();await run('queue');
-  assert.equal(state.audioMode,3);
+  assert.equal([...el('audioMode').children].some(option=>option.value==='3'),false,
+    'A2DP playback routing mode has been removed');
   el('audioMode').value='4';el('audioMode').onchange();await run('queue');
   assert.equal(state.audioMode,4);
   el('startup').onclick();await run('queue');

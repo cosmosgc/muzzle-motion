@@ -36,6 +36,8 @@ jobs:
         run: node test/dashboard.cjs
       - name: Test browser display simulators
         run: node test/simulator.cjs
+      - name: Test BLE app and firmware contract
+        run: node test/ble.cjs
       - name: Test full-screen Studio and generated C++
         run: node test/studio.cjs
       - name: Test face simulation and text font

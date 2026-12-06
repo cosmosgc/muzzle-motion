@@ -5,7 +5,7 @@
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <esp_system.h>
-#include <BluetoothA2DPSink.h>
+#include <NimBLEDevice.h>
 #ifdef PROTOGEN_HUB75
 #include "Hub75Display.h"
 #else
@@ -86,14 +86,15 @@ Expression expressions[4] = {
 Expression liveExpression = expressions[0];
 int expressionSlot = 0;
 float micBaseline = 2048, audioLevel = 0;
-BluetoothA2DPSink bluetoothAudio;
-portMUX_TYPE bluetoothMux = portMUX_INITIALIZER_UNLOCKED;
-int16_t bluetoothSamples[audiofx::Samples] = {};
-uint16_t bluetoothWrite = 0;
-volatile uint32_t bluetoothPacketAt = 0;
 uint8_t currentBands[audiofx::Bands] = {}, phoneBands[audiofx::Bands] = {};
 uint32_t phonePacketAt = 0;
-bool bluetoothRunning = false;
+NimBLECharacteristic* bleControl = nullptr;
+NimBLECharacteristic* bleStatus = nullptr;
+portMUX_TYPE bleCommandMux = portMUX_INITIALIZER_UNLOCKED;
+char bleCommand[1024] = {};
+volatile bool bleCommandPending = false;
+String bleCurrentCommand;
+bool processingBle = false;
 String stationSsid, stationPassword, apName, apPassword;
 bool apActive = false, stationTrying = false, networkPending = false, networkForgetPending = false;
 uint32_t stationStarted = 0, nextStationAttempt = 0, networkApplyAt = 0;
@@ -147,27 +148,57 @@ void loadStudio() {
 bool studioCompatible() {
   return studioLoaded && studioProject.profile == facefx::studio::profileCode(studioProfile());
 }
-void receiveAudio(const uint8_t* data, uint32_t length) {
-  // Stereo PCM at ~44.1 kHz: use every fourth left-channel frame (~11 kHz).
-  portENTER_CRITICAL(&bluetoothMux);
-  for (uint32_t i = 0; i + 1 < length; i += 16) {
-    int16_t sample = (int16_t)(data[i] | (uint16_t(data[i + 1]) << 8));
-    bluetoothSamples[bluetoothWrite++ % audiofx::Samples] = sample;
-  }
-  bluetoothPacketAt = millis();
-  portEXIT_CRITICAL(&bluetoothMux);
+const char* const BLE_SERVICE_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670000";
+const char* const BLE_CONTROL_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670001";
+const char* const BLE_STATUS_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670002";
+const char* overlayName(int mode);
+void bleReply(bool ok,const char* message) {
+  if(!bleStatus)return;
+  JsonDocument d;
+  d["ok"]=ok;
+  if(message&&*message)d["message"]=message;
+  d["face"]=face;d["color"]=color;d["accent"]=accent;d["brightness"]=brightness;
+  d["overlay"]=overlayName(overlayMode);d["overlaySpeed"]=overlaySpeed;
+  d["overlayIntensity"]=overlayIntensity;d["mouthStyle"]=mouthStyle;
+  d["mouthWidth"]=mouthWidth;d["mouthThickness"]=mouthThickness;
+  String payload;serializeJson(d,payload);
+  bleStatus->setValue(payload.c_str());bleStatus->notify();
 }
-void syncBluetooth() {
-  if (audioMode == 3 && !bluetoothRunning) {
-    bluetoothAudio.set_stream_reader(receiveAudio, false);
-    bluetoothAudio.set_auto_reconnect(false);
-    bluetoothAudio.start("MuzzleMotion-Audio");
-    bluetoothRunning = true;
-  } else if (audioMode != 3 && bluetoothRunning) {
-    bluetoothAudio.end(false);
-    bluetoothRunning = false;
-    bluetoothPacketAt = 0;
+class BleControlCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* characteristic) override {
+    std::string value=characteristic->getValue();
+    if(value.empty()||value.size()>=sizeof bleCommand) {
+      bleReply(false,"BLE patch must be 1-1023 bytes");return;
+    }
+    portENTER_CRITICAL(&bleCommandMux);
+    memcpy(bleCommand,value.data(),value.size());
+    bleCommand[value.size()]='\0';
+    bleCommandPending=true;
+    portEXIT_CRITICAL(&bleCommandMux);
   }
+};
+class BleServerEvents : public NimBLEServerCallbacks {
+  void onDisconnect(NimBLEServer*) override {
+    NimBLEDevice::getAdvertising()->start();
+  }
+};
+void startBleControls() {
+  NimBLEDevice::init("MuzzleMotion");
+  NimBLEDevice::setMTU(256);
+  NimBLEServer* device=NimBLEDevice::createServer();
+  device->setCallbacks(new BleServerEvents());
+  NimBLEService* service=device->createService(BLE_SERVICE_UUID);
+  bleControl=service->createCharacteristic(BLE_CONTROL_UUID,NIMBLE_PROPERTY::WRITE);
+  bleStatus=service->createCharacteristic(BLE_STATUS_UUID,
+                                           NIMBLE_PROPERTY::READ|NIMBLE_PROPERTY::NOTIFY);
+  bleControl->setCallbacks(new BleControlCallbacks());
+  bleStatus->setValue("{\"ok\":true,\"message\":\"Muzzle Motion ready\"}");
+  service->start();
+  bleReply(true,"Ready");
+  NimBLEAdvertising* advertising=NimBLEDevice::getAdvertising();
+  advertising->setName("MuzzleMotion");
+  advertising->addServiceUUID(BLE_SERVICE_UUID);
+  advertising->start();
 }
 void startHotspot() {
   if (apActive) return;
@@ -505,14 +536,6 @@ void render(uint32_t now) {
       }
       float sampleRate = audiofx::Samples * 1000000.0f / fmaxf(1, micros() - captureAt);
       audiofx::spectrum(ordered, sampleRate, fresh);
-    } else if (audioMode == 3 && bluetoothRunning && bluetoothAudio.is_connected() &&
-               now - bluetoothPacketAt < 500) {
-      int16_t ordered[audiofx::Samples];
-      portENTER_CRITICAL(&bluetoothMux);
-      for (int i = 0; i < audiofx::Samples; ++i)
-        ordered[i] = bluetoothSamples[(bluetoothWrite + i) % audiofx::Samples];
-      portEXIT_CRITICAL(&bluetoothMux);
-      audiofx::spectrum(ordered, 11025, fresh);
     } else if (audioMode == 4 && now - phonePacketAt < 500) {
       memcpy(fresh, phoneBands, sizeof fresh);
     }
@@ -579,7 +602,10 @@ void state() {
   d["studioCompatible"] = studioCompatible();
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
-void error(const char* msg) { server.send(400, "text/plain", msg); }
+void error(const char* msg) {
+  if(processingBle){bleReply(false,msg);return;}
+  server.send(400, "text/plain", msg);
+}
 bool body(JsonDocument& d, bool array, size_t limit);
 void expressionGet() {
   JsonDocument d;
@@ -632,7 +658,7 @@ void networkGet() {
   d["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() :
             WiFi.softAPIP().toString();
   d["hotspot"] = apActive ? apName : "";
-  d["bluetooth"] = bluetoothRunning ? bluetoothAudio.is_connected() ? "connected" : "pairing" : "off";
+  d["bluetooth"] = "BLE controls";
   String out; serializeJson(d, out); server.send(200, "application/json", out);
 }
 void networkPost() {
@@ -727,7 +753,11 @@ void audioPost() {
   server.send(200, "application/json", "{\"ok\":true}");
 }
 void update() {
-  JsonDocument d; if (!body(d,false,2048)) return;
+  JsonDocument d;
+  if(processingBle) {
+    if(deserializeJson(d,bleCurrentCommand)){error("Invalid JSON patch");return;}
+    if(!d.is<JsonObject>()){error("Expected settings object");return;}
+  } else if (!body(d,false,2048)) return;
   // Reject wrong types before applying anything; malformed patches are atomic.
   JsonObject object = d.as<JsonObject>();
   for (const char* key : {"face", "color", "accent", "eyeMood", "mouthMood", "overlay"})
@@ -741,7 +771,7 @@ void update() {
                           "moodMinSeconds", "moodMaxSeconds"})
     if (!object[key].isUnbound() && !object[key].is<int>()) { error("Expected integer"); return; }
   for (const char* key : {"blink", "blackout", "reactions", "autoLook", "multicolor", "antialias", "mirrorX",
-                          "autoMood", "moodAvoidRepeat", "boopBlush"})
+                          "autoMood", "moodAvoidRepeat", "boopBlush", "boopNow"})
     if (!object[key].isUnbound() && !object[key].is<bool>()) { error("Expected boolean"); return; }
   for (const char* key : {"lookX", "lookY"})
     if (!object[key].isUnbound() && !object[key].is<float>()) { error("Expected number"); return; }
@@ -794,7 +824,7 @@ void update() {
       t < 0 || t > 2000 || nextPanels < 1 || nextPanels > 2 ||
       nextLayout < 0 || nextLayout > 2 || nextAA < 0 || nextAA > 2 ||
       nextThreshold < 0 || nextThreshold > 90 || nextShader < 0 || nextShader > 3 ||
-      nextAudio < 0 || nextAudio > 4 || nextDemo < 0 || nextDemo > 100 ||
+      nextAudio < 0 || nextAudio > 4 || nextAudio == 3 || nextDemo < 0 || nextDemo > 100 ||
       nextSensitivity < 25 || nextSensitivity > 300 || nextBass < 0 || nextBass > 200 ||
       nextSmoothing < 0 || nextSmoothing > 95 || nextPlacement < 0 || nextPlacement > 2 ||
       nextSlot < 0 || nextSlot > 3 || nextOpen < 10 || nextOpen > 140 ||
@@ -862,7 +892,10 @@ void update() {
   blink = d["blink"] | blink; blackout = d["blackout"] | blackout;
   reactions = d["reactions"] | reactions;
   if (blackout || !reactions) reacting = false;
-  dirty = true; state();
+  if(d["boopNow"]|false)triggerBoop(millis());
+  dirty = true;
+  if(processingBle)bleReply(true,"Updated");
+  else state();
 }
 void save() {
   prefs.putString("face", face); prefs.putString("color", color);
@@ -1008,7 +1041,7 @@ void status() {
   d["sensorActive"] = BOOP_PIN >= 0 && sensorLow;
   d["audioLevel"] = audioLevel;
   d["phoneMicActive"] = audioMode == 4 && millis() - phonePacketAt < 500;
-  d["bluetoothConnected"] = bluetoothRunning && bluetoothAudio.is_connected();
+  d["bleControls"] = true;
   d["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() :
             WiFi.softAPIP().toString();
   String out; serializeJson(d, out); server.send(200, "application/json", out);
@@ -1067,7 +1100,8 @@ void setup() {
   if(prefs.getBytesLength("moodWeights")==sizeof moodCycleSettings.weights)
     prefs.getBytes("moodWeights",moodCycleSettings.weights,sizeof moodCycleSettings.weights);
   if(!moodCycleSettings.valid())moodCycleSettings=facefx::MoodCycleSettings();
-  audioMode = constrain(prefs.getInt("audioMode", 0), 0, 2);
+  audioMode = constrain(prefs.getInt("audioMode", 0), 0, 4);
+  if(audioMode==3)audioMode=0; // retire A2DP without activating playback routing
   demoLevel = constrain(prefs.getInt("demoLevel", 0), 0, 100);
   sensitivity = constrain(prefs.getInt("sensitivity", 100), 25, 300);
   bassBoost = constrain(prefs.getInt("bassBoost", 100), 0, 200);
@@ -1195,14 +1229,29 @@ void setup() {
   server.on("/api/blink", HTTP_POST, []() { simulation.blinkNow(); mouthSimulation.blinkNow(); dirty = true; state(); });
   server.on("/api/frame", HTTP_GET, frameGet);
   server.begin();
-  syncBluetooth();
+  startBleControls();
 }
 
 void loop() {
   server.handleClient();
   uint32_t now = millis();
   manageNetwork(now);
-  if ((audioMode == 3) != bluetoothRunning) syncBluetooth();
+  char command[sizeof bleCommand];
+  bool hasBleCommand=false;
+  portENTER_CRITICAL(&bleCommandMux);
+  if(bleCommandPending) {
+    memcpy(command,bleCommand,sizeof command);
+    bleCommandPending=false;
+    hasBleCommand=true;
+  }
+  portEXIT_CRITICAL(&bleCommandMux);
+  if(hasBleCommand) {
+    bleCurrentCommand=command;
+    processingBle=true;
+    update();
+    processingBle=false;
+    bleCurrentCommand="";
+  }
   readSensor(now);
   if (reacting && now - reactionStart >= (uint32_t)boopDurationMs) { reacting = false; dirty = true; }
   if (diagnostic != "none" && now - diagnosticStart >= 10000) {

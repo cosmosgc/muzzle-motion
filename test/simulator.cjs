@@ -176,7 +176,8 @@ async function check(kind, panelWidth, height) {
   }
   for(const patch of [{moodWeights:[0,0,0,0,0,0,0,0]}, {moodWeights:[1]},
     {moodWeights:[1,1,1,1,1,1,1,101]}, {moodMinSeconds:60,moodMaxSeconds:5},
-    {autoMood:'yes'}, {mouthStyle:4}, {overlayIntensity:101}, {boopDurationMs:499}])
+    {autoMood:'yes'}, {mouthStyle:4}, {overlayIntensity:101}, {boopDurationMs:499},
+    {audioMode:3}])
     assert.equal((await post('state',patch)).status,400,JSON.stringify(patch));
   await post('state',{face:'neutral',autoMood:true,moodMinSeconds:5,moodMaxSeconds:5,
     moodWeights:[0,0,0,100,0,0,0,0],moodAvoidRepeat:true,overlay:'none'});

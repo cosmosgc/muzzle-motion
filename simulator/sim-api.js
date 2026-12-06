@@ -35,6 +35,8 @@
   let saved;
   try { saved=JSON.parse(localStorage.getItem(storageKey)||'null'); } catch { saved=null; }
   let state={...defaults,...(saved?.state||{})};
+  // audioMode 3 was the retired A2DP sink, which could reroute phone playback.
+  if(state.audioMode===3)state.audioMode=0;
   if(!validCycle(state))for(const k of ['autoMood','moodMinSeconds','moodMaxSeconds','moodAvoidRepeat','moodWeights'])
     state[k]=defaults[k];
   let studioProject=null;
@@ -357,7 +359,7 @@
       let level=0;
       if(state.audioMode===1)level=state.demoLevel*(16-b)/16;
       else if(state.audioMode===4&&now-externalAt<500)level=externalBands[b];
-      else if(state.audioMode===2||state.audioMode===3)
+      else if(state.audioMode===2)
         level=(Math.sin(now/260+b*.9)+1)*16+(Math.sin(now/670-b*.5)+1)*18;
       const weight=b<8?state.bassBoost+(100-state.bassBoost)*b/8:100;
       level=Math.min(100,Math.floor(level*state.sensitivity*weight/10000));
@@ -508,7 +510,8 @@
                (state.panels===2?'hub128':'hub64'):(state.panels===2?'ws32':'ws16'))||
              payload.panels!==undefined&&payload.panels!==state.panels))
             return failure('Upload a Studio project for the current display profile first');
-          if(payload.audioMode!==undefined&&(payload.audioMode<0||payload.audioMode>4))return failure('Invalid audio mode');
+          if(payload.audioMode!==undefined&&(payload.audioMode<0||payload.audioMode>4||payload.audioMode===3))
+            return failure('Bluetooth audio input has been removed; BLE is controls only');
           if(['eyeMood','mouthMood'].some(key=>payload[key]!==undefined&&
              payload[key]!=='follow'&&!names.slice(0,8).includes(payload[key]))||
              payload.overlay!==undefined&&

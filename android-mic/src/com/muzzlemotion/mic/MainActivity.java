@@ -2,6 +2,18 @@ package com.muzzlemotion.mic;
 
 import android.Manifest;
 import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanResult;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
@@ -12,12 +24,18 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.os.Bundle;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
+import java.util.UUID;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -26,6 +44,11 @@ import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity {
     private static final int MIC_PERMISSION = 101, RATE = 16000;
+    private static final int BLE_PERMISSION = 102;
+    private static final UUID BLE_SERVICE=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670000");
+    private static final UUID BLE_CONTROL=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670001");
+    private static final UUID BLE_STATUS=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670002");
+    private static final UUID CCCD=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private volatile boolean running = false;
     private Thread worker;
     private AudioRecord recorder;
@@ -33,6 +56,15 @@ public final class MainActivity extends Activity {
     private TextView status;
     private Button toggle;
     private Bars bars;
+    private BluetoothGatt gatt;
+    private BluetoothGattCharacteristic controlCharacteristic;
+    private BluetoothLeScanner scanner;
+    private TextView bleStatus;
+    private Button bleConnect;
+    private SeekBar brightnessControl;
+    private boolean scanning=false;
+    private final Handler mainHandler=new Handler(Looper.getMainLooper());
+    private final Runnable stopScan=()->finishScan();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,8 +74,62 @@ public final class MainActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(28, 32, 28, 24);
         page.setBackgroundColor(Color.rgb(8, 13, 23));
-        TextView heading = label("MUZZLE MOTION · MIC", 23, 0xFF67E8F9);
+        TextView heading = label("MUZZLE MOTION", 23, 0xFF67E8F9);
         page.addView(heading);
+        page.addView(label("BLE face controls · Wi-Fi microphone spectrum", 15, Color.WHITE));
+        page.addView(label("BLUETOOTH CONTROLS · BLE",16,0xFF67E8F9));
+        bleStatus=label("Not connected. Wi-Fi settings are unchanged.",14,0xFFB8F5FC);
+        page.addView(bleStatus);
+        bleConnect=new Button(this);
+        bleConnect.setText("Find Muzzle Motion over BLE");
+        bleConnect.setOnClickListener(v->{if(gatt!=null)disconnectBle();else requestBleScan();});
+        page.addView(bleConnect);
+        page.addView(label("Mood",14,0xFFAABCCA));
+        String[] moodNames={"happy","neutral","angry","sad","sleepy","surprised","wink","heart"};
+        for(int start=0;start<moodNames.length;start+=4){
+            LinearLayout moods=new LinearLayout(this);
+            for(int i=start;i<Math.min(start+4,moodNames.length);i++){
+                String mood=moodNames[i];
+                moods.addView(actionButton(mood,()->sendBle("{\"face\":\""+mood+"\"}")),
+                    new LinearLayout.LayoutParams(0,-2,1));
+            }
+            page.addView(moods);
+        }
+        page.addView(label("Overlay",14,0xFFAABCCA));
+        String[] overlayNames={"none","blush","energy","electric","circuit"};
+        for(int start=0;start<overlayNames.length;start+=3){
+            LinearLayout overlays=new LinearLayout(this);
+            for(int i=start;i<Math.min(start+3,overlayNames.length);i++){
+                String overlay=overlayNames[i];
+                overlays.addView(actionButton(overlay,()->sendBle("{\"overlay\":\""+overlay+"\"}")),
+                    new LinearLayout.LayoutParams(0,-2,1));
+            }
+            page.addView(overlays);
+        }
+        page.addView(label("Mouth style",14,0xFFAABCCA));
+        LinearLayout mouths=new LinearLayout(this);
+        mouths.addView(actionButton("Visor",()->sendBle("{\"mouthStyle\":0}")),
+            new LinearLayout.LayoutParams(0,-2,1));
+        mouths.addView(actionButton("Fangs",()->sendBle("{\"mouthStyle\":1}")),
+            new LinearLayout.LayoutParams(0,-2,1));
+        mouths.addView(actionButton("Slit",()->sendBle("{\"mouthStyle\":2}")),
+            new LinearLayout.LayoutParams(0,-2,1));
+        page.addView(mouths);
+        page.addView(label("Brightness",14,0xFFAABCCA));
+        brightnessControl=new SeekBar(this);
+        brightnessControl.setMax(100);brightnessControl.setProgress(20);
+        brightnessControl.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            @Override public void onProgressChanged(SeekBar bar,int value,boolean user){}
+            @Override public void onStartTrackingTouch(SeekBar bar){}
+            @Override public void onStopTrackingTouch(SeekBar bar){
+                sendBle("{\"brightness\":"+bar.getProgress()+"}");
+            }
+        });
+        page.addView(brightnessControl);
+        page.addView(actionButton("Boop ♥",()->sendBle("{\"boopNow\":true}")));
+        page.addView(label("Only BLE control is used; the ESP32 does not receive phone media audio. " +
+            "Wi-Fi stays available for the dashboard and phone-mic feature.",13,0xFFAABCCA));
+        page.addView(label("PHONE MICROPHONE · OVER WI-FI",16,0xFF67E8F9));
         page.addView(label("Frequency bars from your phone microphone", 15, Color.WHITE));
         page.addView(label("ESP32 IP address (same Wi-Fi as this phone)", 14, 0xFFAABCCA));
         address = new EditText(this);
@@ -65,7 +151,172 @@ public final class MainActivity extends Activity {
             "through your phone speaker, though Android may change routing or suppress " +
             "speaker sound in the mic on some devices. Keep this app visible while active. " +
             "For online music, connect both phone and ESP32 to your home Wi-Fi.", 14, 0xFFAABCCA));
-        setContentView(page);
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(page);
+        setContentView(scroll);
+    }
+
+    private Button actionButton(String text,Runnable action) {
+        Button button=new Button(this);button.setText(text);
+        button.setOnClickListener(v->action.run());return button;
+    }
+
+    private String[] blePermissions(){
+        if(Build.VERSION.SDK_INT>=31)return new String[]{
+            Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT};
+        return new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+    }
+
+    private boolean hasBlePermissions(){
+        for(String permission:blePermissions())
+            if(checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED)return false;
+        return true;
+    }
+
+    private void requestBleScan(){
+        if(!hasBlePermissions()){
+            requestPermissions(blePermissions(),BLE_PERMISSION);return;
+        }
+        BluetoothManager manager=(BluetoothManager)getSystemService(BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter=manager==null?null:manager.getAdapter();
+        if(adapter==null||!adapter.isEnabled()){
+            bleStatus.setText("Turn on Bluetooth, then tap Find again.");return;
+        }
+        scanner=adapter.getBluetoothLeScanner();
+        if(scanner==null){bleStatus.setText("BLE scanning is unavailable on this phone.");return;}
+        scanning=true;bleConnect.setEnabled(false);bleStatus.setText("Searching for MuzzleMotion…");
+        try{
+            scanner.startScan(scanCallback);
+            mainHandler.postDelayed(stopScan,12000);
+        }catch(SecurityException error){
+            scanning=false;bleConnect.setEnabled(true);bleStatus.setText("Bluetooth permission denied.");
+        }
+    }
+
+    private final ScanCallback scanCallback=new ScanCallback(){
+        @Override public void onScanResult(int callbackType,ScanResult result){
+            BluetoothDevice device=result.getDevice();
+            String name=null;
+            if(result.getScanRecord()!=null)name=result.getScanRecord().getDeviceName();
+            if(name==null)try{name=device.getName();}catch(SecurityException ignored){}
+            if("MuzzleMotion".equals(name))connectBle(device);
+        }
+        @Override public void onScanFailed(int errorCode){
+            runOnUiThread(()->{finishScan();bleStatus.setText("BLE scan failed ("+errorCode+").");});
+        }
+    };
+
+    private void finishScan(){
+        if(!scanning)return;
+        scanning=false;mainHandler.removeCallbacks(stopScan);
+        try{if(scanner!=null)scanner.stopScan(scanCallback);}catch(SecurityException ignored){}
+        runOnUiThread(()->{
+            bleConnect.setEnabled(true);
+            if(gatt==null)bleStatus.setText("Device not found. Keep the ESP32 powered and try again.");
+        });
+    }
+
+    private void connectBle(BluetoothDevice device){
+        if(!scanning)return;
+        finishScan();
+        runOnUiThread(()->bleStatus.setText("Connecting to MuzzleMotion…"));
+        try{gatt=device.connectGatt(this,false,gattCallback,BluetoothDevice.TRANSPORT_LE);}
+        catch(SecurityException error){runOnUiThread(()->bleStatus.setText("Bluetooth permission denied."));}
+    }
+
+    private final BluetoothGattCallback gattCallback=new BluetoothGattCallback(){
+        @Override public void onConnectionStateChange(BluetoothGatt connection,int status,int newState){
+            if(newState==BluetoothProfile.STATE_CONNECTED){
+                try{
+                    if(!connection.requestMtu(256))connection.discoverServices();
+                }catch(SecurityException ignored){connection.discoverServices();}
+            }else if(newState==BluetoothProfile.STATE_DISCONNECTED){
+                runOnUiThread(()->{bleStatus.setText("BLE disconnected.");bleConnect.setText("Find Muzzle Motion over BLE");});
+                connection.close();if(gatt==connection)gatt=null;controlCharacteristic=null;
+            }
+        }
+        @Override public void onMtuChanged(BluetoothGatt connection,int mtu,int status){
+            connection.discoverServices();
+        }
+        @Override public void onServicesDiscovered(BluetoothGatt connection,int status){
+            gatt=connection;
+            BluetoothGattService service=connection.getService(BLE_SERVICE);
+            BluetoothGattCharacteristic control=service==null?null:service.getCharacteristic(BLE_CONTROL);
+            BluetoothGattCharacteristic state=service==null?null:service.getCharacteristic(BLE_STATUS);
+            if(status!=BluetoothGatt.GATT_SUCCESS||control==null||state==null){
+                runOnUiThread(()->bleStatus.setText("Device service mismatch; update the ESP32 firmware."));
+                try{connection.disconnect();}catch(SecurityException ignored){}
+                connection.close();gatt=null;return;
+            }
+            gatt=connection;controlCharacteristic=control;
+            try{
+                connection.setCharacteristicNotification(state,true);
+                BluetoothGattDescriptor descriptor=state.getDescriptor(CCCD);
+                if(descriptor!=null){
+                    descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    connection.writeDescriptor(descriptor);
+                }else connection.readCharacteristic(state);
+            }catch(SecurityException ignored){}
+            runOnUiThread(()->{bleConnect.setText("Disconnect BLE");
+                bleStatus.setText("Connected over BLE. Wi-Fi remains available.");});
+        }
+        @Override public void onCharacteristicChanged(BluetoothGatt connection,
+                                                        BluetoothGattCharacteristic characteristic){
+            if(BLE_STATUS.equals(characteristic.getUuid())){
+                String payload=new String(characteristic.getValue(),StandardCharsets.UTF_8);
+                runOnUiThread(()->showBleStatus(payload));
+            }
+        }
+        @Override public void onCharacteristicRead(BluetoothGatt connection,
+                                                    BluetoothGattCharacteristic characteristic,int status){
+            if(status==BluetoothGatt.GATT_SUCCESS&&BLE_STATUS.equals(characteristic.getUuid())){
+                String payload=new String(characteristic.getValue(),StandardCharsets.UTF_8);
+                runOnUiThread(()->showBleStatus(payload));
+            }
+        }
+        @Override public void onCharacteristicWrite(BluetoothGatt connection,
+                                                     BluetoothGattCharacteristic characteristic,int status){
+            if(status!=BluetoothGatt.GATT_SUCCESS)
+                runOnUiThread(()->bleStatus.setText("BLE command failed ("+status+")."));
+        }
+        @Override public void onDescriptorWrite(BluetoothGatt connection,
+                                                 BluetoothGattDescriptor descriptor,int status){
+            if(CCCD.equals(descriptor.getUuid())&&status==BluetoothGatt.GATT_SUCCESS){
+                BluetoothGattService service=connection.getService(BLE_SERVICE);
+                BluetoothGattCharacteristic state=service==null?null:service.getCharacteristic(BLE_STATUS);
+                if(state!=null)connection.readCharacteristic(state);
+            }
+        }
+    };
+
+    private void showBleStatus(String payload){
+        try{
+            org.json.JSONObject state=new org.json.JSONObject(payload);
+            if(state.has("brightness"))brightnessControl.setProgress(state.getInt("brightness"));
+            bleStatus.setText((state.optBoolean("ok",true)?"Connected":"Rejected")+
+                " · "+state.optString("face","face")+
+                " · brightness "+state.optInt("brightness",brightnessControl.getProgress())+"%"+
+                (state.has("message")?" · "+state.optString("message"):""));
+        }catch(Exception ignored){bleStatus.setText(payload);}
+    }
+
+    private void sendBle(String json){
+        BluetoothGatt connection=gatt;
+        BluetoothGattCharacteristic characteristic=controlCharacteristic;
+        if(connection==null||characteristic==null){bleStatus.setText("Connect to the ESP32 over BLE first.");return;}
+        try{
+            characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+            characteristic.setValue(json.getBytes(StandardCharsets.UTF_8));
+            if(!connection.writeCharacteristic(characteristic))bleStatus.setText("BLE command queue is busy.");
+        }catch(SecurityException error){bleStatus.setText("Bluetooth permission denied.");}
+    }
+
+    private void disconnectBle(){
+        if(gatt!=null){
+            try{gatt.disconnect();}catch(SecurityException ignored){}
+        }
+        controlCharacteristic=null;
+        if(gatt==null)runOnUiThread(()->bleConnect.setText("Find Muzzle Motion over BLE"));
     }
 
     private TextView label(String text, int size, int color) {
@@ -106,6 +357,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if(request==BLE_PERMISSION){
+            if(hasBlePermissions())requestBleScan();
+            else bleStatus.setText("Bluetooth permission is needed to find the ESP32.");
+            return;
+        }
         if (request == MIC_PERMISSION && results.length > 0 &&
             results[0] == PackageManager.PERMISSION_GRANTED) start();
         else status.setText("Microphone permission is needed for phone-mic bars.");
@@ -204,6 +460,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         stop(); // no background recording or foreground-service permission
+        if(scanning)finishScan();
+        disconnectBle();
         super.onStop();
     }
 
