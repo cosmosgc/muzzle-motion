@@ -14,11 +14,10 @@
     'surprised', 'wink', 'heart'];
   const baseEye = shape([[4.8, 4.8], [5.5, 3.7], [7.4, 3.2], [9.6, 3.7],
     [10.4, 4.9], [9.5, 6.6], [7.6, 7.0], [5.5, 6.4]]);
-  const baseMouth = shape([[5, 11.4], [7, 11.0], [9, 12.0], [11, 11.2],
-    [13, 12.4], [15, 11.5], [17, 12.5], [19, 11.4], [21, 12.3],
-    [23, 11.3], [25, 12.0], [27, 11.5], [27, 13.2], [25, 12.8],
-    [23, 13.8], [21, 13.0], [19, 14.0], [17, 13.1], [15, 14.0],
-    [13, 13.0], [11, 13.8], [9, 12.8], [7, 13.4], [5, 12.7]]);
+  // One connected, symmetric band with restrained visor teeth.
+  const mouthTop=shape([[5,10.8],[7,11.4],[9,11.4],[11,12.0],[13,11.4],[15,12.0],
+    [17,12.0],[19,11.4],[21,12.0],[23,11.4],[25,11.4],[27,10.8]]);
+  const baseMouth=mouthTop.concat(mouthTop.slice().reverse().map(([x,y])=>[x,round(y+1.2)]));
 
   function createProject(preset = 'default') {
     // Keep the original template names valid for existing projects/tools.

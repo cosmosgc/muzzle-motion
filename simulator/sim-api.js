@@ -5,6 +5,7 @@
   const height = kind === 'hub75' ? 32 : 16;
   const storageKey = 'muzzle-motion-simulator-' + kind;
   const names = ['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom','sculpt','studio'];
+  const overlayNames=['none','rain','scanline','sparkles','embers','blush','energy','electric','circuit'];
   const expressionFields=['eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'];
   const defaultSlots=[
     {slot:0,name:'Visor',eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65},
@@ -26,11 +27,16 @@
     autoLook:true,lookX:0,lookY:0,transitionMs:650,
     eyeMood:'follow',mouthMood:'follow',eyeSpeed:100,mouthSpeed:100,
     overlay:'none',overlaySpeed:100,studioLoaded:false,studioCompatible:false,
+    overlayIntensity:100,mouthStyle:0,mouthWidth:100,mouthThickness:100,
+    boopDurationMs:1500,boopBlush:true,autoMood:false,moodMinSeconds:15,moodMaxSeconds:45,
+    moodAvoidRepeat:true,moodWeights:[35,30,4,3,10,5,10,3],
     textActive:false,message:'HELLO!',textSpeed:12,textRepeat:false,diagnostic:'none'
   };
   let saved;
   try { saved=JSON.parse(localStorage.getItem(storageKey)||'null'); } catch { saved=null; }
   let state={...defaults,...(saved?.state||{})};
+  if(!validCycle(state))for(const k of ['autoMood','moodMinSeconds','moodMaxSeconds','moodAvoidRepeat','moodWeights'])
+    state[k]=defaults[k];
   let studioProject=null;
   try{
     if(saved?.studioProject&&window.FaceStudioModel)
@@ -51,6 +57,7 @@
   let studioEyesClock=0,studioMouthClock=0;
   let rainHeads=Array(128).fill(0).map((_,i)=>-(i*13%25+1)),rainCarry=0;
   let scanRow=0,scanCarry=0,particleCarry=0,particleSeed=1473;
+  let overlayClock=0,moodRemaining=0;
   let particles=Array.from({length:12},()=>({x:0,y:0,age:0}));
   let lastTick=performance.now(),blinkAge=1,nextBlink=3,attention=0,now=lastTick;
   let textPosition=width(),boopUntil=0,diagUntil=0,openingUntil=now+1300;
@@ -73,6 +80,7 @@
     p.age=staggered&&state.overlay==='sparkles'?particleRandom()%9:0;
   }
   function resetOverlay(){
+    overlayClock=0;
     if(state.overlay==='rain'){
       rainHeads=rainHeads.map((_,i)=>-(i*13%25+1));
       rainCarry=0;
@@ -82,9 +90,37 @@
       for(const p of particles)spawnParticle(p,true);
     }
   }
+  function validCycle(s){
+    return typeof s.autoMood==='boolean'&&typeof s.moodAvoidRepeat==='boolean'&&
+      Number.isInteger(s.moodMinSeconds)&&Number.isInteger(s.moodMaxSeconds)&&
+      s.moodMinSeconds>=5&&s.moodMaxSeconds<=3600&&s.moodMinSeconds<=s.moodMaxSeconds&&
+      Array.isArray(s.moodWeights)&&s.moodWeights.length===8&&
+      s.moodWeights.every(w=>Number.isInteger(w)&&w>=0&&w<=100)&&s.moodWeights.some(w=>w>0);
+  }
+  function restartCycle(){
+    moodRemaining=1000*(state.moodMinSeconds+
+      Math.floor(Math.random()*(state.moodMaxSeconds-state.moodMinSeconds+1)));
+  }
+  const cyclePaused=()=>state.blackout||state.diagnostic!=='none'||state.textActive||
+    now<boopUntil||!names.slice(0,8).includes(state.face);
+  function advanceCycle(elapsed){
+    if(!state.autoMood||cyclePaused())return;
+    moodRemaining-=elapsed;
+    if(moodRemaining>0)return;
+    const current=names.indexOf(state.face);
+    const alternatives=state.moodWeights.some((w,i)=>i!==current&&w>0);
+    const weights=state.moodWeights.map((w,i)=>
+      state.moodAvoidRepeat&&alternatives&&i===current?0:w);
+    let ticket=Math.floor(Math.random()*weights.reduce((a,b)=>a+b,0));
+    for(let i=0;i<8;i++){
+      if(ticket<weights[i]){state.face=names[i];break}
+      ticket-=weights[i];
+    }
+    restartCycle();
+  }
   const activeFace=()=>state.blackout?'blackout':state.diagnostic!=='none'?'diagnostic':
     now<boopUntil?'boop':state.textActive?'text':state.face;
-  const stateCopy=()=>({...state,activeFace:activeFace()});
+  const stateCopy=()=>({...state,activeFace:activeFace(),moodPaused:cyclePaused(),moodRemainingMs:moodRemaining});
   const persist=()=>localStorage.setItem(storageKey,JSON.stringify({
     state,artwork,disabled:[...disabled],ssid:simulatedSsid,expressionSlots,studioProject
   }));
@@ -122,15 +158,15 @@
     return (lit(state.message,ix,y)?1-(source-ix):0)+
       (lit(state.message,ix+1,y)?source-ix:0);
   };
-  function sample(x,y,primary,accent){
-    const ink=state.multicolor?blend(primary,accent,clamp(y/16)):primary;
+  function sample(x,y,primary,accent,eyesOnly=false){
     const trim=state.multicolor?accent:primary;
     let result=[0,0,0], yy=y-head,shut=blinkAge<.075?clamp(blinkAge/.075):
       clamp(1-(blinkAge-.075)/.16);
     for(let eye=0;eye<2;eye++){
       const cx=eye?24.2:7.8,dx=x-cx-gaze[0]*.65,outward=eye?dx:-dx;
+      if(Math.abs(dx)>5.5)continue;
       const open=pose[0]*(1-shut)*(eye?1-pose[4]:1);
-      const wing=state.face==='sculpt'&&now>=boopUntil?state.eyeWing/100:.5;
+      const wing=state.face==='sculpt'?state.eyeWing/100:.5;
       const top=3.5+Math.max(0,-outward)*.24-
         Math.max(0,outward)*(.05+.16*wing+.06*pose[1])+
         pose[2]*(-outward)*.18+gaze[0]*dx*.16+gaze[1]*.35;
@@ -141,15 +177,34 @@
       const ovalWidth=3.25-.7*clamp(open-.85),ovalHeight=.10+2*open;
       const ovalY=yy-(5.2-.20*pose[1]+pose[2]*(-outward)*.13+gaze[1]*.35);
       const oval=1-dx*dx/(ovalWidth*ovalWidth)-ovalY*ovalY/(ovalHeight*ovalHeight);
-      if(mix(wedge,oval,clamp(pose[7]))>0)
-        result=state.multicolor?blend(accent,primary,clamp((outward+4.8)/10)):primary;
+      const ink=state.multicolor?blend(accent,primary,clamp((outward+4.8)/10)):primary;
+      const ordinary=mix(wedge,oval,clamp(pose[7]))>0;
+      const hx=dx/2.65,hy=-(yy-5.35-gaze[1]*.35)/2.5,a=hx*hx+hy*hy-1;
+      const heart=a*a*a-hx*hx*hy*hy*hy<=0;
+      const hearts=now<boopUntil?1:pose[5];
+      const eyeColor=blend(ordinary?ink:[0,0,0],heart?ink:[0,0,0],hearts);
+      result=result.map((v,i)=>v+eyeColor[i]);
     }
+    if(eyesOnly)return result;
     const mx=x-16,span=11.3-mouthPose[3]*1.7;
-    if(Math.abs(mx)<span){
+    if(state.mouthStyle!==3){
+      const ax=Math.abs(mx/(state.mouthWidth/100));
+      if(ax<11.2){
+        const corner=clamp((ax-7)/4.2);
+        const jag=state.face==='sculpt'?state.jawJag/100:.65;
+        const tooth=1-Math.abs(ax%4-2);
+        const edge=12.1-mouthPose[1]*corner*1.5+(state.mouthStyle===2?0:tooth*jag*.55);
+        const gap=mouthPose[3]*1.9*(1-corner*.65),thickness=.48*state.mouthThickness/100;
+        const lip=Math.abs(yy-edge)<thickness,lower=gap>.5&&Math.abs(yy-edge-gap)<thickness;
+        const caps=gap>.5&&ax>10.2&&yy>=edge&&yy<=edge+gap;
+        const fang=state.mouthStyle===1&&Math.abs(ax-7.7)<.65&&yy>edge&&yy<edge+1.8;
+        if(lip||lower||caps||fang)result=state.multicolor?blend(primary,accent,clamp((x-4)/24)):primary;
+      }
+    }else if(Math.abs(mx)<span){
       const corner=Math.abs(mx)/span;
       const jaw=12.6-mouthPose[1]*(corner-.25)*1.35-gaze[0]*mx*.055;
       const step=Math.floor((x-4)/2.3);
-      const jag=state.face==='sculpt'&&now>=boopUntil?state.jawJag/100:.65;
+      const jag=state.face==='sculpt'?state.jawJag/100:.65;
       const notch=(step%3===0?1.30:step%3===2?-1:0)*jag;
       const edge=jaw+notch,gap=mouthPose[3]*(1.4+1.4*(1-corner));
       const lip=Math.abs(yy-edge)<.68;
@@ -161,20 +216,22 @@
     if((x<3.5||x>28.5)&&
        Math.abs(yy-(10.1-(x<16?x-2.5:29.5-x)*.6))<.55)
       result=blend(result,trim,pose[6]*.55);
-    const hx=(x-16)/6,hy=-(yy-7.8)/5,a=hx*hx+hy*hy-1;
-    return blend(result,a*a*a-hx*hx*hy*hy*hy<=0?ink:[0,0,0],pose[5]);
+    return result;
   }
   function tick(){
     now=performance.now();
-    const dt=clamp((now-lastTick)/1000,0,.1);lastTick=now;
-    const mood=now<boopUntil?7:Math.max(0,names.indexOf(state.face));
-    const target=state.face==='sculpt'&&now>=boopUntil?
+    const elapsed=now-lastTick,dt=clamp(elapsed/1000,0,.1);lastTick=now;
+    if(state.diagnostic!=='none'&&now>diagUntil)state.diagnostic='none';
+    advanceCycle(elapsed);
+    if(state.blackout||state.diagnostic!=='none')return;
+    const index=names.indexOf(state.face),mood=index>=0&&index<8?index:1;
+    const target=state.face==='sculpt'?
       [state.eyeOpen/100,state.jawCurve/100,state.eyeTilt/100,state.jawOpen/100,
         0,0,.35,1-state.eyeWing/100]:
       targets[Math.min(7,mood)];
-    const eyeTarget=state.eyeMood==='follow'||now<boopUntil?target:
+    const eyeTarget=state.eyeMood==='follow'?target:
       targets[Math.max(0,names.indexOf(state.eyeMood))];
-    const mouthTarget=state.mouthMood==='follow'||now<boopUntil?target:
+    const mouthTarget=state.mouthMood==='follow'?target:
       targets[Math.max(0,names.indexOf(state.mouthMood))];
     const alpha=state.transitionMs===0?1:1-Math.exp(-dt*3000/state.transitionMs);
     for(let i=0;i<8;i++){
@@ -188,6 +245,7 @@
       studioMouthClock%=studioProject.duration;
     }
     const overlayMs=dt*1000*state.overlaySpeed/100;
+    if(!state.blackout&&state.diagnostic==='none')overlayClock=(overlayClock+overlayMs)%240000;
     if(!state.blackout&&state.diagnostic==='none'&&state.overlay==='rain'){
       rainCarry+=overlayMs;
       while(rainCarry>=85){
@@ -251,6 +309,37 @@
     if(state.shader===3)return c.map(v=>v*(.75-.25*Math.sin(now/290+x*.38)));
     return c;
   }
+  function visorOverlay(mode,x,y){
+    const side=x<16?x:32-x,phase=Math.floor(overlayClock/12)%200;
+    const pulse=phase<100?phase:200-phase;
+    if(mode==='blush'){
+      if(y<8.2||y>10.7)return null;
+      const slant=side+(y-9.4)*.45;
+      if([4.3,6.1,7.9].some(v=>Math.abs(slant-v)<.38))return [[255,65,130],110+pulse];
+    }else if(mode==='energy'){
+      if(side<1.4&&y>2&&y<14){
+        const packet=(Math.floor(y*2)+Math.floor(overlayClock/75))%24;
+        return [[45,210,255],packet<5?210:45+Math.floor(pulse/2)];
+      }
+      if((y<1.1||y>14.9)&&side>2&&side<13)return [[80,110,255],55+pulse];
+    }else if(mode==='electric'){
+      if(y<2||y>13)return null;
+      const step=Math.floor(y-2),tick=Math.floor(overlayClock/160);
+      const bolt=1.6+((step*17+tick*13)%4)*.65;
+      if(Math.abs(side-bolt)<.5)return [[170,210,255],110+(tick%3)*45];
+      if(step===5&&side>bolt&&side<bolt+2.5&&Math.abs(y-7.5)<.4)return [[85,110,255],120];
+    }else if(mode==='circuit'){
+      const track=(Math.abs(y-1.5)<.3&&side>3&&side<13)||
+        (Math.abs(side-3)<.55&&y>=1.5&&y<=8)||(Math.abs(y-8)<.55&&side>=1&&side<=3)||
+        (Math.abs(side-1)<.55&&y>=8&&y<=14)||(Math.abs(y-14)<.55&&side>=1&&side<11);
+      const node=3+Math.floor(overlayClock/80)%10;
+      const pad=(Math.abs(side-node)<.65&&Math.abs(y-1.5)<.65)||
+        (Math.abs(side-(12-node))<.65&&Math.abs(y-14)<.65);
+      if(pad)return [[155,255,205],230];
+      if(track)return [[30,185,120],95];
+    }
+    return null;
+  }
   function bandLevels(){
     if(state.audioMode===0){bandValues.fill(0);return}
     if(state.audioMode===4&&analyser){
@@ -279,7 +368,7 @@
     tick();bandLevels();
     const w=width(),n=count(),bytes=new Uint8Array(n*3);
     const primary=rgb(state.color),accent=rgb(state.accent);
-    const model=window.FaceStudioModel,studioActive=!!studioProject&&state.face==='studio'&&now>=boopUntil;
+    const model=window.FaceStudioModel,studioActive=!!studioProject&&state.face==='studio';
     const samples=studioActive?1:state.aaMode?3:1;
     const eyeShapes=studioActive?model.sample(studioProject,studioEyesClock):null;
     const mouthShapes=studioActive?model.sample(studioProject,studioMouthClock):null;
@@ -326,7 +415,8 @@
             let p;
             if(studioActive){
               p=[0,0,0];
-              if(studioProject.layers.eyes.enabled&&
+              if(now<boopUntil)p=sample(visorX,visorY,primary,accent,true);
+              else if(studioProject.layers.eyes.enabled&&
                 (model.inside(eyeShapes.leftEye,visorX,visorY)||
                  model.inside(eyeShapes.rightEye,visorX,visorY)))p=studioEye;
               if(studioProject.layers.mouth.enabled&&
@@ -345,15 +435,26 @@
           const trail=rainHeads[x]-y;
           if(trail>=0&&trail<=6){
             const alpha=(trail===0?230:140-trail*20)/255;
-            c=blend(c,trail===0?[170,255,190]:[0,190,75],alpha);
+            c=blend(c,trail===0?[170,255,190]:[0,190,75],alpha*state.overlayIntensity/100);
           }
         }
         if(state.overlay==='scanline'&&state.diagnostic==='none'){
           const trail=(scanRow-y+height)%height;
           const alpha=trail===0?190:trail===1?100:trail===2?40:0;
-          if(alpha)c=blend(c,[60,180,255],alpha/255);
+          if(alpha)c=blend(c,[60,180,255],alpha/255*state.overlayIntensity/100);
         }
-        for(const [color,alpha] of deposits.get(i)||[])c=blend(c,color,alpha);
+        for(const [color,alpha] of deposits.get(i)||[])c=blend(c,color,alpha*state.overlayIntensity/100);
+        if(state.diagnostic==='none'){
+          const px=(x+.5)*(state.panels===1&&state.layout?16:32)/w+
+            (state.panels===1&&state.layout===2?16:0),py=(y+.5)*16/height;
+          const ink=visorOverlay(state.overlay,px,py);
+          if(ink)c=blend(c,ink[0],ink[1]/255*
+            (state.overlay==='blush'&&now<boopUntil&&state.boopBlush?1:state.overlayIntensity/100));
+          if(now<boopUntil&&state.boopBlush&&state.overlay!=='blush'){
+            const blush=visorOverlay('blush',px,py);
+            if(blush)c=blend(c,blush[0],blush[1]/255);
+          }
+        }
         if(state.textActive&&state.diagnostic==='none'&&now>=boopUntil){
           const coverage=textCoverage(x,y-Math.floor((height-7)/2));
           if(coverage>0)c=blend(c,effect(state.multicolor?
@@ -411,18 +512,25 @@
           if(['eyeMood','mouthMood'].some(key=>payload[key]!==undefined&&
              payload[key]!=='follow'&&!names.slice(0,8).includes(payload[key]))||
              payload.overlay!==undefined&&
-               !['none','rain','scanline','sparkles','embers'].includes(payload.overlay))
+               !overlayNames.includes(payload.overlay))
             return failure('Invalid face layer or overlay');
           const ranges={sensitivity:[25,300],bassBoost:[0,200],smoothing:[0,95],
             barPlacement:[0,2],expressionSlot:[0,3],eyeOpen:[10,140],
             eyeTilt:[-100,100],eyeWing:[0,100],jawCurve:[-100,100],
             jawOpen:[0,100],jawJag:[0,100],eyeSpeed:[25,300],
-            mouthSpeed:[25,300],overlaySpeed:[25,300]};
+             mouthSpeed:[25,300],overlaySpeed:[25,300],overlayIntensity:[0,100],
+             mouthStyle:[0,3],mouthWidth:[65,120],mouthThickness:[50,150],boopDurationMs:[500,5000],
+             moodMinSeconds:[5,3600],moodMaxSeconds:[5,3600]};
           if(Object.entries(ranges).some(([k,[lo,hi]])=>payload[k]!==undefined&&
              (!Number.isInteger(payload[k])||payload[k]<lo||payload[k]>hi)))
-            return failure('Invalid audio or expression setting');
+             return failure('Invalid audio or expression setting');
+          for(const key of ['autoMood','moodAvoidRepeat','boopBlush'])
+            if(payload[key]!==undefined&&typeof payload[key]!=='boolean')return failure('Expected boolean');
+          if(!validCycle({...state,...payload}))return failure('Invalid mood cycle settings or weights');
           const resized=payload.panels!==undefined&&payload.panels!==state.panels;
           const changedOverlay=payload.overlay!==undefined&&payload.overlay!==state.overlay;
+          const changedCycle=['face','autoMood','moodMinSeconds','moodMaxSeconds','moodWeights','moodAvoidRepeat']
+            .some(k=>payload[k]!==undefined);
           if(payload.expressionSlot!==undefined&&payload.expressionSlot!==state.expressionSlot)
             Object.assign(state,Object.fromEntries(expressionFields.map(k=>
               [k,expressionSlots[payload.expressionSlot][k]])));
@@ -435,9 +543,17 @@
           if(payload.face!==undefined){state.textActive=false;state.diagnostic='none';boopUntil=0}
           if(resized){textPosition=width();artwork.length=count();disabled=new Set([...disabled].filter(i=>i<count()))}
           if(resized||changedOverlay)resetOverlay();
+          if(changedCycle){restartCycle();lastTick=performance.now()}
+          if(state.blackout||!state.reactions)boopUntil=0;
         }
         return reply(stateCopy());
       case 'studio':
+        if(options.method==='DELETE'){
+          studioProject=null;state.studioLoaded=state.studioCompatible=false;
+          if(state.face==='studio'){state.face='happy';restartCycle()}
+          studioEyesClock=studioMouthClock=0;
+          persist();return reply(stateCopy());
+        }
         if(post){
           const expected=kind==='hub75'?(width()===128?'hub128':'hub64'):
             (width()===32?'ws32':'ws16');
@@ -452,6 +568,7 @@
           }catch{return failure('Invalid Studio project')}
           state.studioLoaded=state.studioCompatible=true;
           studioEyesClock=studioMouthClock=0;
+          persist();
         }
         return studioProject?reply(studioProject):failure('No Studio project uploaded',404);
       case 'status':return reply({ip:'browser simulation',fps:30,renderMs:0,
@@ -500,7 +617,12 @@
         return reply([...disabled]);
       case 'save':persist();return reply('Saved in this browser');
       case 'blink':blinkAge=0;return reply(stateCopy());
-      case 'boop':boopUntil=performance.now()+1500;return reply(stateCopy());
+      case 'boop':
+        now=performance.now();
+        if(state.reactions&&!state.blackout&&state.diagnostic==='none'){
+          boopUntil=now+state.boopDurationMs;
+        }
+        return reply(stateCopy());
       case 'startup':openingUntil=performance.now()+1300;return reply(stateCopy());
       case 'diagnostics':
         if(!['none','corners','chase','rgb'].includes(payload?.mode))return failure('Invalid diagnostic');
@@ -522,6 +644,7 @@
     }
   }
   window.fetch=simulatedFetch;
+  resetOverlay();restartCycle();
   window.muzzleSimulator={kind,get frame(){return frame()},get state(){return stateCopy()}};
   document.addEventListener('DOMContentLoaded',()=>{
     const panelOptions=document.getElementById('panels').options;

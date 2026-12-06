@@ -50,7 +50,10 @@ const state = {
   sensitivity:100,bassBoost:100,smoothing:72,barPlacement:0,expressionSlot:0,
   eyeOpen:90,eyeTilt:0,eyeWing:50,jawCurve:70,jawOpen:0,jawJag:65,
   eyeMood:'follow',mouthMood:'follow',eyeSpeed:100,mouthSpeed:100,
-  overlay:'none',overlaySpeed:100,studioLoaded:false,studioCompatible:false
+  overlay:'none',overlaySpeed:100,studioLoaded:false,studioCompatible:false,
+  overlayIntensity:100,mouthStyle:0,mouthWidth:100,mouthThickness:100,boopDurationMs:1500,
+  boopBlush:true,autoMood:false,moodMinSeconds:15,moodMaxSeconds:45,moodAvoidRepeat:true,
+  moodWeights:[35,30,4,3,10,5,10,3],moodRemainingMs:15000,moodPaused:false
 };
 let failMask = false, failCustomOnce = false, frameSize = 768;
 let custom = Array(256).fill('ff0000'), masked = [];
@@ -102,8 +105,12 @@ const sandbox = vm.createContext({
       data={slots:expressionSlots};
     }
     else if(endpoint==='studio'){
-      if(body)state.studioLoaded=state.studioCompatible=true;
-      data=body??studioModel.createProject();
+      if(options.method==='DELETE'){
+        state.studioLoaded=state.studioCompatible=false;data={...state};
+      }else{
+        if(body)state.studioLoaded=state.studioCompatible=true;
+        data=body??studioModel.createProject();
+      }
     }
     else if(endpoint==='text'){
       if(body.message!==undefined)state.message=body.message;
@@ -112,7 +119,7 @@ const sandbox = vm.createContext({
       state.textActive=body.active;
       state.activeFace=body.active?'text':state.face;
       data={...state};
-    }else if(endpoint==='blink'||endpoint==='startup')data={...state};
+    }else if(endpoint==='blink'||endpoint==='startup'||endpoint==='boop')data={...state};
     else if(endpoint==='save')data='Saved';
     else if(endpoint!=='frame')throw Error(`Unexpected endpoint ${endpoint}`);
     return {ok:true,json:async()=>data,text:async()=>data,
@@ -128,6 +135,32 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   assert.equal(run('ready'),true);
   assert.equal(el('faces').children.length,5);
   assert.equal(document.querySelectorAll('[data-tab]').length,7);
+  el('autoMood').checked=true;el('autoMood').onchange();await run('queue');
+  assert.equal(state.autoMood,true);
+  assert.match(el('moodTimer').textContent,/Next in 15s/);
+  el('weight7').value='1';el('weight7').oninput();await run('refresh()');
+  assert.equal(el('weight7').value,'1','refresh preserves weight drafts');
+  el('moodMinSeconds').value='10';el('moodMinSeconds').oninput();
+  el('moodMaxSeconds').value='20';el('moodMaxSeconds').oninput();
+  el('applyMoodCycle').onclick();await run('queue');
+  assert.equal(state.moodWeights[7],1);
+  assert.equal(state.moodMinSeconds,10);
+  assert.equal(state.moodMaxSeconds,20);
+  for(let i=0;i<8;i++)el('weight'+i).value='0';
+  const beforeBadCycle=calls.length;
+  el('applyMoodCycle').onclick();await run('queue');
+  assert.equal(calls.length,beforeBadCycle,'invalid weights never sent');
+  el('moodsCalm').onclick();await run('queue');
+  assert.equal(state.moodWeights[1],55);assert.equal(state.moodWeights[2],0);
+  el('mouthStyle').value='1';el('mouthStyle').onchange();await run('queue');
+  el('mouthWidth').value='85';el('mouthWidth').onchange();await run('queue');
+  el('overlayIntensity').value='60';el('overlayIntensity').onchange();await run('queue');
+  assert.equal(state.mouthStyle,1);assert.equal(state.mouthWidth,85);assert.equal(state.overlayIntensity,60);
+  for(const mode of ['blush','energy','electric','circuit']){
+    el('overlay').value=mode;el('overlay').onchange();await run('queue');assert.equal(state.overlay,mode);
+  }
+  el('boopFace').onclick();await run('queue');
+  assert(calls.some(c=>c.endpoint==='boop'));
   el('openStudio').onclick();
   assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='studio').hidden,false);
   assert.equal(document.querySelectorAll('[data-panel]').find(p=>p.dataset.panel==='face').hidden,true);
@@ -283,6 +316,14 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   // Backups contain no Wi-Fi password, and invalid data never reaches the device.
   const backup=await run('captureBackup()');
   assert.equal(backup.artwork.length,512);
+  assert.equal(backup.state.moodWeights[1],55);
+  assert.equal(backup.state.mouthWidth,85);
+  assert.equal(backup.state.overlayIntensity,60);
+  assert.equal(backup.studio.version,2);
+  sandbox.legacyBackup=JSON.parse(JSON.stringify(backup));
+  for(const key of ['autoMood','moodWeights','moodMinSeconds','moodMaxSeconds','moodAvoidRepeat','mouthWidth'])
+    delete sandbox.legacyBackup.state[key];
+  assert.equal(run('validateBackup(legacyBackup,capabilitiesInfo).state.autoMood'),false);
   assert.equal(JSON.stringify(backup).includes('secretPass'),false);
   const beforeInvalid=calls.length;
   assert.throws(()=>run('validateBackup({version:1,profile:\"ws2812b\"},capabilitiesInfo)'));
@@ -323,5 +364,21 @@ const flush=async()=>{for(let i=0;i<15;i++)await new Promise(resolve=>setImmedia
   el('faceImport').onchange();await run('queue');
   assert.equal(run('pixels[4]'),'654321');
   assert.equal(calls.length,beforeFaceImport,'legacy drawing import is local until sent');
-  console.log('PASS: Studio preview/code generation, expression presets, audio tuning, setup wizard, backup/restore/rollback, mask recovery');
+  sandbox.croppedBackup=JSON.parse(JSON.stringify(backup));
+  sandbox.croppedBackup.state.face='happy';
+  sandbox.croppedBackup.studio.profile='ws16';
+  run('validateBackup(croppedBackup,capabilitiesInfo)');
+  const beforeCropped=calls.length;
+  await run('applyBackup(croppedBackup)');
+  const restoreCalls=calls.slice(beforeCropped);
+  const uploadIndex=restoreCalls.findIndex(c=>c.endpoint==='studio'&&c.body?.profile==='ws16');
+  assert(restoreCalls.slice(0,uploadIndex).some(c=>c.endpoint==='state'&&c.body?.panels===1),
+    'restore switches to the original Studio profile before uploading');
+  assert(restoreCalls.slice(uploadIndex+1).some(c=>c.endpoint==='state'&&c.body?.panels===2),
+    'restore returns to the requested panel count');
+  sandbox.noStudioBackup=JSON.parse(JSON.stringify(backup));
+  sandbox.noStudioBackup.studio=null;sandbox.noStudioBackup.state.face='happy';
+  await run('applyBackup(noStudioBackup)');
+  assert.equal(state.studioLoaded,false,'restoring a backup without a project removes the old upload');
+  console.log('PASS: mood drafts/weights, overlays, mouth controls, Studio preview, backup/rollback/profile switching/removal, audio, setup, mask recovery');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -15,7 +15,7 @@ button{background:#304256;color:white;border:0;border-radius:8px;padding:12px;cu
 button:hover,button:focus-visible{outline:2px solid #67e8f9}
 button.active{background:#087e91}
 button:disabled{opacity:.5;cursor:wait}
-select,input[type=text],input[type=password]{max-width:100%;background:#111d2b;border:1px solid #547084;border-radius:8px;color:#effaff;padding:8px}
+select,input[type=text],input[type=password],input[type=number]{max-width:100%;background:#111d2b;border:1px solid #547084;border-radius:8px;color:#effaff;padding:8px}
 .tabs{display:flex;gap:6px;overflow-x:auto;padding:12px 2px 6px;position:sticky;top:0;background:#080d17ee;z-index:2}
 .tabs button{white-space:nowrap;flex:1;min-width:95px}
 .tabs button[aria-selected=true]{background:#087e91;box-shadow:inset 0 -3px #67e8f9}
@@ -49,6 +49,11 @@ input[type=text]{min-width:0;width:65%;padding:8px}
 #previewStatus{display:block;text-align:center;margin:8px}
 textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;background:#0a1420;color:#d2f7fc;border:1px solid #547084;border-radius:8px;font:13px/1.5 ui-monospace,monospace;resize:vertical}
 .studio-workspace{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.weight-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+.weight-grid input{width:65px}
+.weight-grid label{flex-wrap:wrap}
+.weight-grid output{color:#67e8f9;font-size:.85em}
+.settings-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .studio-workspace .editor{margin:0;min-width:0}
 .studio-workspace canvas{width:100%;max-width:400px}
 #pathPreview{cursor:crosshair;touch-action:manipulation}
@@ -79,6 +84,34 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
 <section data-panel="face" role="tabpanel">
   <h2>Expression &amp; motion</h2>
   <div class="buttons" id="faces"></div>
+  <div class="editor">
+    <div class="settings-heading"><h3>Living moods</h3><span id="moodTimer" class="pill" role="status">Manual</span></div>
+    <label>Change moods automatically <input id="autoMood" type="checkbox"></label>
+    <p class="hint">Pick a weighted mood after a random interval. Higher weight means more likely; zero disables that mood. Pauses during boops, blackout, diagnostics, text and custom/Studio editing. Selecting a mood manually restarts the interval. Eyes/Mouth set to Follow face join the cycle.</p>
+    <label>Minimum dwell (seconds) <input id="moodMinSeconds" type="number" min="5" max="3600" value="15"></label>
+    <label>Maximum dwell (seconds) <input id="moodMaxSeconds" type="number" min="5" max="3600" value="45"></label>
+    <label>Avoid consecutive repeats <input id="moodAvoidRepeat" type="checkbox" checked></label>
+    <div class="weight-grid">
+      <label>Happy <input id="weight0" aria-label="Happy weight" type="number" min="0" max="100" value="35"><output id="chance0"></output></label>
+      <label>Neutral <input id="weight1" aria-label="Neutral weight" type="number" min="0" max="100" value="30"><output id="chance1"></output></label>
+      <label>Angry <input id="weight2" aria-label="Angry weight" type="number" min="0" max="100" value="4"><output id="chance2"></output></label>
+      <label>Sad <input id="weight3" aria-label="Sad weight" type="number" min="0" max="100" value="3"><output id="chance3"></output></label>
+      <label>Sleepy <input id="weight4" aria-label="Sleepy weight" type="number" min="0" max="100" value="10"><output id="chance4"></output></label>
+      <label>Surprised <input id="weight5" aria-label="Surprised weight" type="number" min="0" max="100" value="5"><output id="chance5"></output></label>
+      <label>Wink <input id="weight6" aria-label="Wink weight" type="number" min="0" max="100" value="10"><output id="chance6"></output></label>
+      <label>Heart eyes <input id="weight7" aria-label="Heart weight" type="number" min="0" max="100" value="3"><output id="chance7"></output></label>
+    </div>
+    <p class="hint">Percentages show the base weight share. Avoid repeats excludes the current mood from the next draw when alternatives exist.</p>
+    <div class="buttons"><button id="applyMoodCycle">Apply timing &amp; weights</button><button id="moodsNatural">Natural</button><button id="moodsPlayful">Playful</button><button id="moodsCalm">Calm</button></div>
+    <p id="moodDraft" class="hint" role="status">Save startup settings to retain these choices after reboot.</p>
+  </div>
+  <div class="editor">
+    <h3>Visor mouth</h3>
+    <label>Mouth style <select id="mouthStyle"><option value="0">Connected protogen zigzag</option><option value="1">Visor with two fangs</option><option value="2">Clean angular slit</option><option value="3">Legacy notched jaw</option></select></label>
+    <label>Mouth width <output id="mouthWidthLabel">100%</output><input id="mouthWidth" type="range" min="65" max="120" value="100"></label>
+    <label>Line thickness <output id="mouthThicknessLabel">100%</output><input id="mouthThickness" type="range" min="50" max="150" value="100"></label>
+    <p class="hint">A continuous, symmetric visor smile with restrained teeth. Width/thickness apply to the three new procedural styles; uploaded artwork keeps its own geometry. Shape sliders remain in Studio.</p>
+  </div>
   <label>Eye / primary color <input id="color" type="color" value="#22d3ee"></label>
   <label>Mouth / accent color <input id="accent" type="color" value="#f472b6"></label>
   <label>Two-color shading <input type="checkbox" id="multicolor"></label>
@@ -117,6 +150,10 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <p class="hint">Direction buttons switch to manual gaze. Turn autonomous eye movement back on to resume exploration.</p>
   <button id="blinkNow">Blink now</button>
   <label>Sensor reactions <input type="checkbox" id="reactions"></label>
+  <label>Boop blush <input type="checkbox" id="boopBlush" checked></label>
+  <label>Heart-eye duration <output id="boopDurationMsLabel">1500 ms</output><input id="boopDurationMs" type="range" min="500" max="5000" step="100" value="1500"></label>
+  <button id="boopFace">Boop! ♥</button>
+  <p class="hint">Boops briefly replace both eyes with hearts while keeping the procedural or uploaded Studio mouth. A custom bitmap uses a procedural reaction. Reactions must be enabled.</p>
   <label>Blackout <input type="checkbox" id="blackout"></label>
   <button id="save">Save startup settings</button>
   <button id="openStudio">Edit expression in Studio</button>
@@ -157,7 +194,7 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
     <h2>Upload layered Studio project</h2>
     <p class="hint">Export JSON from the separate full-screen Studio, then select it here. Only pressing <strong>Validate &amp; upload</strong> writes it to this ESP32. Upload does not change the current face; choose <strong>Show uploaded face</strong> afterward. Current firmware supports v2 JSON with at most 4 keyframes, 16 points per eye and 32 mouth points, matching this device profile. Back up custom artwork and settings before a filesystem flash, which also erases the uploaded project.</p>
     <label>Studio project JSON <input id="studioFile" type="file" accept=".json,application/json"></label>
-    <div class="buttons"><button id="uploadStudio">Validate &amp; upload</button><button id="showStudio">Show uploaded face</button><button id="downloadStudio">Download uploaded project</button></div>
+    <div class="buttons"><button id="uploadStudio">Validate &amp; upload</button><button id="showStudio">Show uploaded face</button><button id="downloadStudio">Download uploaded project</button><button id="removeStudio">Remove uploaded project</button></div>
     <p id="studioUploadStatus" role="status">No project selected.</p>
   </div>
   <div class="editor">
@@ -175,8 +212,9 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
   <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
   <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
-  <label>Procedural overlay <select id="overlay"><option value="none">Off</option><option value="rain">Matrix rain</option><option value="scanline">Scanline sweep</option><option value="sparkles">Sparkles</option><option value="embers">Rising embers</option></select></label>
+  <label>Procedural overlay <select id="overlay"><option value="none">Off</option><option value="rain">Matrix rain</option><option value="scanline">Scanline sweep</option><option value="sparkles">Sparkles</option><option value="embers">Rising embers</option><option value="blush">Blush cheeks</option><option value="energy">Energy rails</option><option value="electric">Electric arcs</option><option value="circuit">Circuit traces</option></select></label>
   <label>Overlay speed <output id="overlaySpeedLabel">100%</output><input id="overlaySpeed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label>Overlay opacity <output id="overlayIntensityLabel">100%</output><input id="overlayIntensity" type="range" min="0" max="100" value="100"></label>
   <p class="hint">Overlays use bounded column, row or particle state, not extra image buffers. Text and audio remain above them.</p>
   <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="3">Bluetooth music (A2DP)</option><option value="4">Phone mic (Android app)</option></select></label>
   <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
@@ -250,12 +288,16 @@ const $=id=>document.getElementById(id);
 let state={},pixels=Array(256).fill('000000'),erase=false,dimensions={width:16,height:16},disabled=new Set(),maskMode=false,lastPixel='',maskBusy=false;
 let deviceFrame=new Uint8Array(256*3),ready=false,initializing=false;
 let capabilitiesInfo={},expressionSlots=[],setupIndex=0,editorTimer=0,nameDraftDirty=false,selectedLed=null,activeTab='face';
+let moodDraftDirty=false;
+const moodNames=['happy','neutral','angry','sad','sleepy','surprised','wink','heart'];
+const defaultMoodWeights=[35,30,4,3,10,5,10,3];
+const overlayNames=['none','rain','scanline','sparkles','embers','blush','energy','electric','circuit'];
 const ctx=$('canvas').getContext('2d'),preview=$('preview').getContext('2d'),
   studioPreview=$('studioPreview').getContext('2d'),pathContext=$('pathPreview').getContext('2d');
-async function api(path,body){
+async function api(path,body,method){
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);
   try{
-    const r=await fetch('/api/'+path,{signal:controller.signal,cache:'no-store',...(body===undefined?{}:{
+    const r=await fetch('/api/'+path,{signal:controller.signal,cache:'no-store',...(method?{method}:{}),...(body===undefined?{}:{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
     })});
     if(!r.ok)throw Error(await r.text());
@@ -277,17 +319,29 @@ document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>setTa
 $('openStudio').onclick=()=>setTab('studio');
 function apply(s){
   state=s;
-  for(const k of ['brightness','speed','eyeSpeed','mouthSpeed','overlaySpeed',
+  for(const k of ['brightness','speed','eyeSpeed','mouthSpeed','overlaySpeed','overlayIntensity',
+                  'mouthWidth','mouthThickness','boopDurationMs',
                   'transitionMs','aaThreshold','demoLevel',
                    'sensitivity','bassBoost','smoothing','eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'])
     if(document.activeElement!==$(k))$(k).value=s[k]??0;
-  for(const k of ['panels','layout','aaMode','shader','audioMode','barPlacement','expressionSlot'])$(k).value=s[k]??0;
+  for(const k of ['panels','layout','aaMode','shader','audioMode','barPlacement','expressionSlot','mouthStyle'])$(k).value=s[k]??0;
   for(const k of ['eyeMood','mouthMood','overlay'])$(k).value=s[k]??(k==='overlay'?'none':'follow');
   for(const k of ['color','accent'])if(document.activeElement!==$(k))$(k).value='#'+s[k];
-  for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).checked=s[k];
+  for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX','autoMood','boopBlush'])$(k).checked=s[k];
   $('brightLabel').value=s.brightness+'%';
   $('speedLabel').value=(s.speed/100).toFixed(2)+'×';
   for(const k of ['eyeSpeed','mouthSpeed','overlaySpeed'])$(k+'Label').value=(s[k]??100)+'%';
+  for(const k of ['mouthWidth','mouthThickness','overlayIntensity'])$(k+'Label').value=(s[k]??100)+'%';
+  $('boopDurationMsLabel').value=(s.boopDurationMs??1500)+' ms';
+  if(!moodDraftDirty){
+    $('moodMinSeconds').value=s.moodMinSeconds??15;
+    $('moodMaxSeconds').value=s.moodMaxSeconds??45;
+    $('moodAvoidRepeat').checked=s.moodAvoidRepeat??true;
+    (s.moodWeights??defaultMoodWeights).forEach((w,i)=>$('weight'+i).value=w);
+    drawMoodWeights();
+  }
+  $('moodTimer').textContent=!s.autoMood?'Manual':s.moodPaused?'Paused':
+    'Next in '+Math.ceil((s.moodRemainingMs??0)/1000)+'s';
   $('transitionLabel').value=s.transitionMs===0?'Instant':s.transitionMs+' ms';
   $('aaThresholdLabel').value=(s.aaThreshold??0)+'%';
   $('demoLevelLabel').value=(s.demoLevel??0)+'%';
@@ -304,6 +358,7 @@ function apply(s){
   if(uploaded)uploaded.disabled=!s.studioCompatible;
   $('showStudio').disabled=!s.studioCompatible;
   $('downloadStudio').disabled=!s.studioLoaded;
+  $('removeStudio').disabled=!s.studioLoaded;
   if(!nameDraftDirty&&document.activeElement!==$('expressionName'))
     $('expressionName').value=expressionSlots[s.expressionSlot??0]?.name??'Visor';
   updateMaskStatus();
@@ -488,22 +543,60 @@ async function init(){
   }catch(e){status('Connection failed: '+e.message)}
   finally{initializing=false}
 }
-for(const k of ['brightness','speed','eyeSpeed','mouthSpeed','overlaySpeed',
+for(const k of ['brightness','speed','eyeSpeed','mouthSpeed','overlaySpeed','overlayIntensity',
+                'mouthWidth','mouthThickness','boopDurationMs',
                 'transitionMs','aaThreshold','demoLevel','sensitivity','bassBoost','smoothing']){
   $(k).oninput=()=>{
     const labels={brightness:'brightLabel',speed:'speedLabel',transitionMs:'transitionLabel',
       aaThreshold:'aaThresholdLabel',demoLevel:'demoLevelLabel',sensitivity:'sensitivityLabel',
        bassBoost:'bassBoostLabel',smoothing:'smoothingLabel',
-       eyeSpeed:'eyeSpeedLabel',mouthSpeed:'mouthSpeedLabel',overlaySpeed:'overlaySpeedLabel'};
+        eyeSpeed:'eyeSpeedLabel',mouthSpeed:'mouthSpeedLabel',overlaySpeed:'overlaySpeedLabel',
+        overlayIntensity:'overlayIntensityLabel',mouthWidth:'mouthWidthLabel',
+        mouthThickness:'mouthThicknessLabel',boopDurationMs:'boopDurationMsLabel'};
     $(labels[k]).value=k==='speed'?(Number($(k).value)/100).toFixed(2)+'×':
-      k==='transitionMs'?$(k).value+' ms':$(k).value+'%';
+      k==='transitionMs'||k==='boopDurationMs'?$(k).value+' ms':$(k).value+'%';
   };
   $(k).onchange=()=>update({[k]:Number($(k).value)});
 }
-for(const k of ['layout','aaMode','shader','audioMode','barPlacement'])
+for(const k of ['layout','aaMode','shader','audioMode','barPlacement','mouthStyle'])
   $(k).onchange=()=>update({[k]:Number($(k).value)});
 for(const k of ['eyeMood','mouthMood','overlay'])
   $(k).onchange=()=>update({[k]:$(k).value});
+function drawMoodWeights(){
+  const weights=moodNames.map((_,i)=>Number($('weight'+i).value));
+  const total=weights.reduce((a,b)=>a+b,0);
+  weights.forEach((w,i)=>$('chance'+i).value=total>0?(100*w/total).toFixed(1)+'%':'Off');
+}
+for(const k of ['moodMinSeconds','moodMaxSeconds','moodAvoidRepeat',...moodNames.map((_,i)=>'weight'+i)])
+  $(k).oninput=()=>{
+    moodDraftDirty=true;drawMoodWeights();
+    $('moodDraft').textContent='Unsaved draft — Apply timing & weights to preview.';
+  };
+function validateCycle(p){
+  if(!Number.isInteger(p.moodMinSeconds)||p.moodMinSeconds<5||
+     !Number.isInteger(p.moodMaxSeconds)||p.moodMaxSeconds>3600||
+     p.moodMinSeconds>p.moodMaxSeconds||typeof p.moodAvoidRepeat!=='boolean'||
+     !Array.isArray(p.moodWeights)||p.moodWeights.length!==8||
+     !p.moodWeights.every(w=>Number.isInteger(w)&&w>=0&&w<=100)||
+     !p.moodWeights.some(w=>w>0))throw Error('Use a 5–3600 second interval and eight weights 0–100 with at least one above zero.');
+  return p;
+}
+$('applyMoodCycle').onclick=()=>action(async()=>{
+  const p=validateCycle({moodMinSeconds:Number($('moodMinSeconds').value),
+    moodMaxSeconds:Number($('moodMaxSeconds').value),moodAvoidRepeat:$('moodAvoidRepeat').checked,
+    moodWeights:moodNames.map((_,i)=>Number($('weight'+i).value))});
+  const s=await api('state',p);moodDraftDirty=false;apply(s);
+  $('moodDraft').textContent='Applied. Save startup settings to retain after reboot.';
+});
+for(const [id,weights,min,max] of [
+  ['moodsNatural',defaultMoodWeights,15,45],
+  ['moodsPlayful',[40,10,2,0,2,15,22,9],8,20],
+  ['moodsCalm',[15,55,0,3,25,1,1,0],30,90]])
+  $(id).onclick=()=>action(async()=>{
+    const s=await api('state',{moodWeights:weights,moodMinSeconds:min,moodMaxSeconds:max,moodAvoidRepeat:true});
+    moodDraftDirty=false;apply(s);
+    $('moodDraft').textContent='Mood mix applied. Turn on automatic moods to run it; Save startup settings to retain.';
+  });
 const expressionKeys=['eyeOpen','eyeTilt','eyeWing','jawCurve','jawOpen','jawJag'];
 for(const k of expressionKeys){
   $(k).oninput=()=>{
@@ -581,6 +674,11 @@ $('uploadStudio').onclick=()=>action(async()=>{
   status('Studio project uploaded; current face unchanged');
 });
 $('showStudio').onclick=()=>update({face:'studio',blackout:false});
+$('removeStudio').onclick=()=>action(async()=>{
+  if(!confirm('Remove the uploaded Studio project? Download a copy first if you want to keep it.'))return;
+  apply(await api('studio',undefined,'DELETE'));
+  $('studioUploadStatus').textContent='Uploaded project removed.';
+});
 $('downloadStudio').onclick=()=>action(async()=>{
   downloadBackup(await api('studio'),'muzzle-studio-device.json');
   $('studioUploadStatus').textContent='Uploaded project downloaded.';
@@ -700,7 +798,7 @@ $('networkForget').onclick=()=>action(async()=>{
   $('networkPassword').value='';
   status('Network forgotten. Reconnect to the recovery hotspot if this page disconnects.');
 });
-for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX'])$(k).onchange=()=>update({[k]:$(k).checked});
+for(const k of ['blink','blackout','reactions','autoLook','multicolor','antialias','mirrorX','autoMood','boopBlush'])$(k).onchange=()=>update({[k]:$(k).checked});
 for(const k of ['color','accent'])$(k).onchange=()=>update({[k]:$(k).value.slice(1)});
 document.querySelectorAll('[data-primary]').forEach(b=>b.onclick=()=>update({
   color:b.dataset.primary,accent:b.dataset.accent,multicolor:true
@@ -724,6 +822,7 @@ $('textStart').onclick=()=>{
 $('textStop').onclick=()=>action(async()=>apply(await api('text',{active:false})));
 $('save').onclick=()=>action(async()=>status(await api('save',{})));
 $('boop').onclick=()=>action(async()=>{apply(await api('boop',{}));status('Boop test sent')});
+$('boopFace').onclick=$('boop').onclick;
 $('maskMode').onclick=()=>{
   maskMode=!maskMode;
   $('maskMode').classList.toggle('active',maskMode);
@@ -804,21 +903,30 @@ const backupStateKeys=['face','color','accent','brightness','speed','blink','bla
   'multicolor','antialias','mirrorX','panels','layout','aaMode','aaThreshold','shader','audioMode',
   'demoLevel','autoLook','lookX','lookY','transitionMs','textActive','message','textSpeed','textRepeat',
   'sensitivity','bassBoost','smoothing','barPlacement','expressionSlot',
-  ...expressionKeys];
+  ...expressionKeys,'eyeMood','mouthMood','eyeSpeed','mouthSpeed','overlay','overlaySpeed','overlayIntensity',
+  'mouthStyle','mouthWidth','mouthThickness','boopDurationMs','boopBlush',
+  'autoMood','moodMinSeconds','moodMaxSeconds','moodAvoidRepeat','moodWeights'];
+const backupDefaults={eyeMood:'follow',mouthMood:'follow',eyeSpeed:100,mouthSpeed:100,
+  overlay:'none',overlaySpeed:100,overlayIntensity:100,mouthStyle:0,mouthWidth:100,mouthThickness:100,
+  boopDurationMs:1500,boopBlush:true,autoMood:false,moodMinSeconds:15,moodMaxSeconds:45,
+  moodAvoidRepeat:true,moodWeights:defaultMoodWeights};
 const numberRanges={brightness:[0,100],speed:[25,300],panels:[1,2],layout:[0,2],
   aaMode:[0,2],aaThreshold:[0,90],shader:[0,3],audioMode:[0,4],demoLevel:[0,100],
   lookX:[-1,1],lookY:[-1,1],transitionMs:[0,2000],textSpeed:[2,40],
   sensitivity:[25,300],bassBoost:[0,200],smoothing:[0,95],barPlacement:[0,2],
   expressionSlot:[0,3],eyeOpen:[10,140],eyeTilt:[-100,100],eyeWing:[0,100],
-  jawCurve:[-100,100],jawOpen:[0,100],jawJag:[0,100]};
-const boolKeys=['blink','blackout','reactions','multicolor','antialias','mirrorX','autoLook','textActive','textRepeat'];
+  jawCurve:[-100,100],jawOpen:[0,100],jawJag:[0,100],eyeSpeed:[25,300],mouthSpeed:[25,300],
+  overlaySpeed:[25,300],overlayIntensity:[0,100],mouthStyle:[0,3],mouthWidth:[65,120],
+  mouthThickness:[50,150],boopDurationMs:[500,5000],moodMinSeconds:[5,3600],moodMaxSeconds:[5,3600]};
+const boolKeys=['blink','blackout','reactions','multicolor','antialias','mirrorX','autoLook','textActive','textRepeat',
+  'autoMood','moodAvoidRepeat','boopBlush'];
 function profile(cap){return cap.driver.startsWith('hub75')?'hub75':'ws2812b'}
 function validateBackup(data,cap){
   if(!data||typeof data!=='object'||Array.isArray(data)||data.version!==1||
      data.profile!==profile(cap)||!data.dimensions||!data.state||!data.expressions)
     throw Error('Unsupported backup version or display profile');
-  const s=data.state;
-  if(!['happy','neutral','angry','sad','sleepy','surprised','wink','heart','custom','sculpt'].includes(s.face)||
+  const s={...backupDefaults,...data.state};
+  if(![...moodNames,'custom','sculpt','studio'].includes(s.face)||
      !/^[0-9a-f]{6}$/i.test(s.color)||!/^[0-9a-f]{6}$/i.test(s.accent)||
      !/^[\x20-\x7e]{1,96}$/.test(s.message))throw Error('Invalid face, color or message');
   for(const [k,[lo,hi]] of Object.entries(numberRanges))
@@ -826,8 +934,21 @@ function validateBackup(data,cap){
        !['lookX','lookY'].includes(k)&&!Number.isInteger(s[k]))
       throw Error('Invalid setting: '+k);
   for(const k of boolKeys)if(typeof s[k]!=='boolean')throw Error('Invalid setting: '+k);
+  validateCycle(s);
+  if(!overlayNames.includes(s.overlay)||!['follow',...moodNames].includes(s.eyeMood)||
+     !['follow',...moodNames].includes(s.mouthMood))throw Error('Invalid layer or overlay');
   if(s.antialias!==(s.aaMode!==0))throw Error('Edge mode and anti-aliasing disagree');
   const w=(cap.panelWidth??16)*s.panels;
+  let studio=null;
+  if(data.studio){
+    const profiles=cap.panelWidth===64?{hub64:64,hub128:128}:{ws16:16,ws32:32};
+    const studioWidth=profiles[data.studio.profile];
+    if(!studioWidth)throw Error('Studio project belongs to another display family');
+    studio=validateStudioUpload(data.studio,{...cap,width:studioWidth});
+  }
+  if(s.face==='studio'&&!studio)throw Error('Backup needs the uploaded Studio project');
+  if(s.face==='studio'&&studio.profile!==(cap.panelWidth===64?(s.panels===2?'hub128':'hub64'):
+    (s.panels===2?'ws32':'ws16')))throw Error('Active Studio project must match the panel count');
   if(data.dimensions.width!==w||data.dimensions.height!==cap.height||
      !Array.isArray(data.artwork)||data.artwork.length!==w*cap.height||
      !data.artwork.every(c=>typeof c==='string'&&/^[0-9a-f]{6}$/i.test(c)))
@@ -850,14 +971,14 @@ function validateBackup(data,cap){
     state:Object.fromEntries(backupStateKeys.map(k=>[k,s[k]])),
     expressions:{slots:data.expressions.slots.map(p=>({slot:p.slot,name:p.name,
       ...Object.fromEntries(expressionKeys.map(k=>[k,p[k]]))}))},
-    artwork:data.artwork.slice(),disabled:data.disabled.slice()};
+    artwork:data.artwork.slice(),disabled:data.disabled.slice(),studio};
 }
 async function captureBackup(){
   const s=await api('state'),cap=await api('capabilities');
-  const [artwork,disabled,expressions]=await Promise.all([
-    api('custom'),api('disabled'),api('expressions')]);
+  const [artwork,disabled,expressions,studio]=await Promise.all([
+    api('custom'),api('disabled'),api('expressions'),s.studioLoaded?api('studio'):Promise.resolve(null)]);
   return validateBackup({version:1,profile:profile(cap),
-    dimensions:{width:cap.width,height:cap.height},state:s,artwork,disabled,expressions},cap);
+    dimensions:{width:cap.width,height:cap.height},state:s,artwork,disabled,expressions,studio},cap);
 }
 function downloadBackup(data,name){
   const a=document.createElement('a');
@@ -866,7 +987,14 @@ function downloadBackup(data,name){
 }
 async function applyBackup(data){
   const old=await api('state');
-  if(old.panels!==data.state.panels)await api('state',{panels:data.state.panels});
+  await api('state',{face:'happy',autoMood:false});
+  let panels=old.panels;
+  if(data.studio){
+    const studioPanels=['ws32','hub128'].includes(data.studio.profile)?2:1;
+    if(panels!==studioPanels){await api('state',{panels:studioPanels});panels=studioPanels}
+    await api('studio',data.studio);
+  } else if(old.studioLoaded)await api('studio',undefined,'DELETE');
+  if(panels!==data.state.panels)await api('state',{panels:data.state.panels});
   for(const slot of data.expressions.slots)await api('expressions',slot);
   await api('custom',data.artwork);
   await api('disabled',data.disabled);
@@ -887,7 +1015,7 @@ $('backupImport').onchange=()=>action(async()=>{
   try{
     if(file.size>200000)throw Error('Backup exceeds 200 KB');
     const data=validateBackup(JSON.parse(await file.text()),await api('capabilities'));
-    if(!confirm('Import will replace settings, four expression presets, artwork and mask. Continue?'))return;
+    if(!confirm('Import will replace settings, four expression presets, artwork, mask and the uploaded Studio project. Continue?'))return;
     const before=await captureBackup();
     downloadBackup(before,'muzzle-motion-before-import.json');
     try{await applyBackup(data)}

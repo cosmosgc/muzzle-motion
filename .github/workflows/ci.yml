@@ -44,6 +44,8 @@ jobs:
           ./simulation-test
           c++ -std=c++11 -Wall -Wextra -pedantic test/studio_project.cpp -o studio-project-test
           ./studio-project-test
+          c++ -std=c++11 -Wall -Wextra -pedantic test/behavior.cpp -o behavior-test
+          ./behavior-test
       - name: Test Android microphone spectrum algorithm
         run: |
           mkdir -p /tmp/muzzle-mic-test

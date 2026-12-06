@@ -127,6 +127,7 @@ int main(int argc, char** argv) {
     assert(c.g<=primary.g+0.01f && c.b<=primary.b+0.01f);
   }
   // The jaw has several real stepped changes, not one smooth human smile.
+  s.setMouthStyle(3); // legacy style remains selectable
   int last=-1,steps=0;
   for (int x=6;x<=26;x+=2) {
     int first=-1;
@@ -139,6 +140,7 @@ int main(int argc, char** argv) {
     last=first;
   }
   assert(steps>=3);
+  s.setMouthStyle(0);
   Simulation sculpt;
   settle(sculpt,Neutral);
   float customPose[ParameterCount]={0.35f,-0.8f,1.0f,0.6f,0,0,0.35f,0};

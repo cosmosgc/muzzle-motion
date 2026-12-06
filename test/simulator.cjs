@@ -155,10 +155,71 @@ async function check(kind, panelWidth, height) {
   assert.equal((await get('state')).overlay,'embers','invalid overlay is atomic');
   await post('diagnostics',{mode:'corners'});
   assert.equal(new Uint8Array(await frame())[0],255,'diagnostics override particles');
+  await post('state',{face:'neutral',overlay:'none',autoLook:false,blink:false,
+    transitionMs:0,boopBlush:false,autoMood:false});
+  time+=5000;
+  const beforeBoop=new Uint8Array(await frame());
+  await post('boop',{});
+  const heartEyes=new Uint8Array(await frame());
+  const jawStart=Math.floor(height*10/16)*panelWidth*2*3;
+  assert.deepEqual(heartEyes.slice(jawStart),beforeBoop.slice(jawStart),
+    'boop keeps the current mouth');
+  assert(heartEyes.slice(0,jawStart).some((v,i)=>v!==beforeBoop[i]),'boop changes the eyes');
+  time+=2000;
+  await frame();
+  for(const overlay of ['blush','energy','electric','circuit']){
+    assert.equal((await post('state',{overlay,overlayIntensity:100})).status,200);
+    const visible=new Uint8Array(await frame());
+    await post('state',{overlayIntensity:0});
+    const hidden=new Uint8Array(await frame());
+    assert(visible.some((v,i)=>v!==hidden[i]),`${overlay} visible and opacity zero hides it`);
+  }
+  for(const patch of [{moodWeights:[0,0,0,0,0,0,0,0]}, {moodWeights:[1]},
+    {moodWeights:[1,1,1,1,1,1,1,101]}, {moodMinSeconds:60,moodMaxSeconds:5},
+    {autoMood:'yes'}, {mouthStyle:4}, {overlayIntensity:101}, {boopDurationMs:499}])
+    assert.equal((await post('state',patch)).status,400,JSON.stringify(patch));
+  await post('state',{face:'neutral',autoMood:true,moodMinSeconds:5,moodMaxSeconds:5,
+    moodWeights:[0,0,0,100,0,0,0,0],moodAvoidRepeat:true,overlay:'none'});
+  time+=4999;await frame();
+  assert.equal((await get('state')).face,'neutral');
+  await post('state',{blackout:true});
+  time+=20000;await frame();
+  assert.equal((await get('state')).moodRemainingMs,1,'blackout pauses remaining time');
+  await post('state',{blackout:false});
+  time+=1;await frame();
+  assert.equal((await get('state')).face,'sad');
+  assert.equal((await get('state')).moodRemainingMs,5000);
+  await post('state',{face:'happy'});
+  time+=2000;await frame();
+  assert.equal((await get('state')).moodRemainingMs,3000,'manual face restarts dwell');
+  await post('boop',{});
+  time+=500;await frame();
+  assert.equal((await get('state')).moodRemainingMs,3000,'boop pauses cycle');
+  await post('state',{face:'sculpt'});
+  time+=10000;await frame();
+  assert.equal((await get('state')).face,'sculpt','editing is not interrupted');
+  assert.equal((await get('state')).moodPaused,true);
+  await post('save',{});
+  const persisted=JSON.parse(store.get('muzzle-motion-simulator-'+kind));
+  assert.equal(persisted.state.autoMood,true);
+  assert.deepEqual(persisted.state.moodWeights,[0,0,0,100,0,0,0,0]);
+  await post('state',{face:'studio',autoMood:false,overlay:'none',boopBlush:false});
+  const studioBefore=new Uint8Array(await frame());
+  await post('boop',{});
+  const studioBoop=new Uint8Array(await frame());
+  assert.deepEqual(studioBoop.slice(jawStart),studioBefore.slice(jawStart),
+    'heart-eye reaction preserves uploaded Studio mouth');
+  assert(studioBoop.slice(0,jawStart).some((v,i)=>v!==studioBefore[i]));
+  assert.equal((await window.fetch('/api/studio',{method:'DELETE'})).status,200);
+  assert.equal((await get('state')).studioLoaded,false);
+  assert.equal((await get('state')).face,'happy');
+  assert.equal((await window.fetch('/api/studio')).status,404);
+  assert.equal(JSON.parse(store.get('muzzle-motion-simulator-'+kind)).studioProject,null,
+    'project removal persists');
 }
 
 (async () => {
   await check('ws2812', 16, 16);
   await check('hub75', 64, 32);
-  console.log('PASS: WS2812B/HUB75 simulator dimensions, tooling, artwork, masks, frames and isolation');
+  console.log('PASS: WS2812B/HUB75 frames, weighted dwell/pause/manual restart, settings validation, heart-eye boops preserve procedural/Studio mouths, eight overlays and opacity, persistence, Studio removal');
 })().catch(error => { console.error(error); process.exitCode = 1; });
