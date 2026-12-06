@@ -165,7 +165,9 @@ void bleReply(bool ok,const char* message) {
   d["mouthWidth"]=mouthWidth;d["mouthThickness"]=mouthThickness;
   d["activeFace"]=reacting?"boop":face.c_str();
   String payload;serializeJson(d,payload);
-  bleStatus->setValue(payload.c_str());bleStatus->notify();
+  // NimBLE's templated setValue(const char*) stores pointer bytes, not text.
+  bleStatus->setValue(reinterpret_cast<const uint8_t*>(payload.c_str()),payload.length());
+  bleStatus->notify();
 }
 void fillBleCatalog() {
   JsonDocument d;
@@ -177,7 +179,7 @@ void fillBleCatalog() {
   JsonArray mouths=d["mouthStyles"].to<JsonArray>();
   for(const char* name:{"Visor","Fangs","Slit","Legacy"})mouths.add(name);
   String payload;serializeJson(d,payload);
-  bleCatalog->setValue(payload.c_str());
+  bleCatalog->setValue(reinterpret_cast<const uint8_t*>(payload.c_str()),payload.length());
 }
 class BleControlCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* characteristic) override {
@@ -208,7 +210,6 @@ void startBleControls() {
                                            NIMBLE_PROPERTY::READ|NIMBLE_PROPERTY::NOTIFY);
   bleCatalog=service->createCharacteristic(BLE_CATALOG_UUID,NIMBLE_PROPERTY::READ);
   bleControl->setCallbacks(new BleControlCallbacks());
-  bleStatus->setValue("{\"ok\":true,\"message\":\"Muzzle Motion ready\"}");
   fillBleCatalog();
   service->start();
   bleReply(true,"Ready");

@@ -34,6 +34,12 @@ assert.match(app,/\\"boopNow\\":true/);
 assert.match(app,/BLUETOOTH_SCAN/);
 assert.match(app,/BLUETOOTH_CONNECT/);
 assert.match(firmware,/bleCatalog=service->createCharacteristic\(BLE_CATALOG_UUID,NIMBLE_PROPERTY::READ\)/);
+assert.match(firmware,/bleCatalog->setValue\(reinterpret_cast<const uint8_t\*>\(payload\.c_str\(\)\),payload\.length\(\)\)/,
+  'NimBLE must receive catalog bytes, not the address of a C string');
+assert.match(firmware,/bleStatus->setValue\(reinterpret_cast<const uint8_t\*>\(payload\.c_str\(\)\),payload\.length\(\)\)/,
+  'BLE status notifications must contain JSON bytes');
+assert.doesNotMatch(firmware,/ble(?:Status|Catalog)->setValue\(\s*payload\.c_str\(\)\s*\)/,
+  'single-argument NimBLE setValue(const char*) mistakenly stores pointer bytes');
 assert.match(firmware,/advertising->setScanResponse\(true\)/);
 assert.match(firmware,/for\(int i=0;i<9;\+\+i\)overlays\.add\(overlayName\(i\)\)/);
 assert.match(firmware,/if\(boopRequested\) \{\s*\/\/[^\n]*\s*if\(processingBle\)boopSeen=false;\s*triggerBoop\(millis\(\)\)/,

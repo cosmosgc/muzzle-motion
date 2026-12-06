@@ -87,7 +87,7 @@ The same dashboard/API and tools run in this profile; dimensions are 64×32 or 1
 
 ### Performance baseline and hardware check
 
-PlatformIO release builds with BLE controls, read-only catalog and no A2DP: WS2812B (`esp32dev`) **68,036 B static RAM / 1,202,785 B flash**; HUB75 (`esp32dev-hub75`) **111,980 B / 1,198,013 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. Removing the A2DP sink reduces flash by about 500 KB from the audio-sink build. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
+PlatformIO release builds with BLE controls, read-only catalog and no A2DP: WS2812B (`esp32dev`) **68,036 B static RAM / 1,202,485 B flash**; HUB75 (`esp32dev-hub75`) **111,980 B / 1,197,709 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. Removing the A2DP sink reduces flash by about 500 KB from the audio-sink build. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
 
 Living-mood optimizations skip off-eye geometry, reuse matched layer simulation state, reserve mood-name storage before rendering, and bypass face/AA/audio work during blackout and diagnostics. `test/render_bench.cpp` compares host CPU rendering using 64 frames, eight moods and soft AA (MSVC `/O2`, same machine):
 

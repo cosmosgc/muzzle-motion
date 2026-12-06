@@ -26,10 +26,13 @@ suppression and echo handling vary by device; this cannot be guaranteed.
    tap **Find Muzzle Motion over BLE**; grant nearby-device permission and select
    mood/overlay/brightness controls. Moods, all nine overlays and mouth styles
    are loaded from the ESP32's read-only BLE catalog after connection; no list
-   of expressions is hardcoded in the Android app. If reactions were disabled
-   in the dashboard, tap **Enable boop reactions** before **Boop ♥**. The app's
-   manual boop now bypasses the proximity sensor cooldown. This uses BLE GATT,
-   not Bluetooth audio.
+    of expressions is hardcoded in the Android app. If reactions were disabled
+    in the dashboard, tap **Enable boop reactions** before **Boop ♥**. The app's
+    manual boop now bypasses the proximity sensor cooldown. This uses BLE GATT,
+    not Bluetooth audio.
+    If the catalog reads as `*` or another non-JSON value, reflash the current
+    firmware: the first catalog build accidentally sent pointer bytes instead
+    of JSON over BLE. The corrected build is served by `install.php`.
    Wi‑Fi remains enabled and its dashboard/API are unchanged.
 4. For phone-mic bars, separately select **Phone mic (Android app)** in the
    dashboard's Effects tab. Put your phone on the ESP32 hotspot, or preferably
