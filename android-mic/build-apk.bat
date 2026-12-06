@@ -11,13 +11,16 @@ if not exist "%TOOLS%\aapt.exe" goto :missing
 if not exist "%ANDROID_JAR%" goto :missing
 if not exist "%JAVA_HOME%\bin\javac.exe" goto :missing
 
-if not exist build\classes mkdir build\classes
+rem Keep APK classes separate from host-only Spectrum tests in build\classes.
+if not exist build\apk-classes mkdir build\apk-classes
 if not exist build\dex mkdir build\dex
 "%TOOLS%\aapt.exe" package -f -M AndroidManifest.xml -S res -I "%ANDROID_JAR%" -F build\unsigned.apk
 if errorlevel 1 goto :failure
-"%JAVA_HOME%\bin\javac.exe" -source 8 -target 8 -cp "%ANDROID_JAR%" -d build\classes src\com\muzzlemotion\mic\MainActivity.java src\com\muzzlemotion\mic\Spectrum.java
+"%JAVA_HOME%\bin\javac.exe" -source 8 -target 8 -cp "%ANDROID_JAR%" -d build\apk-classes src\com\muzzlemotion\mic\MainActivity.java src\com\muzzlemotion\mic\Spectrum.java
 if errorlevel 1 goto :failure
-"%JAVA_HOME%\bin\jar.exe" cf build\app.jar -C build\classes com\muzzlemotion\mic\MainActivity.class -C build\classes com\muzzlemotion\mic\MainActivity$Bars.class -C build\classes com\muzzlemotion\mic\Spectrum.class
+rem Include all compiler-generated inner/anonymous classes. The BLE callbacks are
+rem MainActivity$1/$2/$3; omitting them crashes the Activity during startup.
+"%JAVA_HOME%\bin\jar.exe" cf build\app.jar -C build\apk-classes com\muzzlemotion\mic
 if errorlevel 1 goto :failure
 call "%TOOLS%\d8.bat" --min-api 26 --lib "%ANDROID_JAR%" --output build\dex build\app.jar
 if errorlevel 1 goto :failure

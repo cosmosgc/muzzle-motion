@@ -16,8 +16,11 @@ suppression and echo handling vary by device; this cannot be guaranteed.
    **debug APK** (not an app-store release). The signing key stays in ignored
    `build/`. To update the same installed app later, keep that keystore.
 2. Copy the APK to your phone and install it, or connect a phone by USB and
-   run `adb install -r build/MuzzleMotionMic.apk`. Android may ask you to permit
-   installing an APK from this source. Do not install an untrusted copy.
+    run `adb install -r build/MuzzleMotionMic.apk`. Android may ask you to permit
+    installing an APK from this source. Do not install an untrusted copy.
+    Version 1.1 fixes a startup crash in the first BLE build: its hand-written
+    packaging list omitted Java's generated BLE callback classes. Reinstall
+    the newly built APK rather than reusing an older downloaded copy.
 3. Flash the latest ESP32 firmware **and** filesystem image. Open the app and
    tap **Find Muzzle Motion over BLE**; grant nearby-device permission and select
    mood/overlay/brightness controls. This uses BLE GATT, not Bluetooth audio.

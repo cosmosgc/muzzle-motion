@@ -8,6 +8,7 @@ const firmware=read('src/main.cpp');
 const platform=read('platformio.ini');
 const app=read('android-mic/src/com/muzzlemotion/mic/MainActivity.java');
 const manifest=read('android-mic/AndroidManifest.xml');
+const build=read('android-mic/build-apk.bat');
 const dashboard=read('data/index.html');
 const service='89f1a4b0-32c7-4c1c-9b3e-1d6f70670000';
 const control='89f1a4b0-32c7-4c1c-9b3e-1d6f70670001';
@@ -31,6 +32,10 @@ assert.match(app,/requestMtu\(256\)/);
 assert.match(app,/\\"boopNow\\":true/);
 assert.match(app,/BLUETOOTH_SCAN/);
 assert.match(app,/BLUETOOTH_CONNECT/);
+assert.match(build,/jar\.exe" cf build\\app\.jar -C build\\apk-classes com\\muzzlemotion\\mic/,
+  'APK must package generated callback/anonymous classes, not just MainActivity.class');
+assert.match(build,/javac\.exe".* -d build\\apk-classes /,
+  'APK classes must not include stale host-only test classes');
 assert.doesNotMatch(dashboard,/Bluetooth music \(A2DP\)|MuzzleMotion-Audio/);
 assert.match(dashboard,/Phone mic \(Android app\)/,
   'Wi-Fi phone-mic feature remains available');
