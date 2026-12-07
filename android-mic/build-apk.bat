@@ -41,9 +41,14 @@ call "%TOOLS%\apksigner.bat" sign --ks build\debug.keystore --ks-key-alias andro
 if errorlevel 1 goto :failure
 call "%TOOLS%\apksigner.bat" verify build\MuzzleMotionMic.apk
 if errorlevel 1 goto :failure
+rem Use the manifest version in the download filename to avoid stale phone/browser copies.
+for /f "delims=" %%V in ('powershell -NoProfile -Command "[xml]$m=Get-Content -Raw AndroidManifest.xml; $m.DocumentElement.GetAttribute('versionName','http://schemas.android.com/apk/res/android')"') do set "APK_VERSION=%%V"
+if not defined APK_VERSION goto :failure
+copy /y build\MuzzleMotionMic.apk "build\MuzzleMotionMic-v%APK_VERSION%.apk" >nul
+if errorlevel 1 goto :failure
 echo.
-echo APK ready: %CD%\build\MuzzleMotionMic.apk
-echo Copy it to your Android phone or install with: adb install -r build\MuzzleMotionMic.apk
+echo APK ready: %CD%\build\MuzzleMotionMic-v%APK_VERSION%.apk
+echo Copy it to your Android phone or install with: adb install -r build\MuzzleMotionMic-v%APK_VERSION%.apk
 popd
 pause
 exit /b 0

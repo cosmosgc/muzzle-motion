@@ -80,6 +80,10 @@ assert.match(build,/jar\.exe" cf build\\app\.jar -C build\\apk-classes com\\muzz
   'APK must package generated callback/anonymous classes, not just MainActivity.class');
 assert.match(build,/javac\.exe".* -d build\\apk-classes /,
   'APK classes must not include stale host-only test classes');
+assert.match(build,/copy \/y build\\MuzzleMotionMic\.apk "build\\MuzzleMotionMic-v%APK_VERSION%\.apk"/,
+  'each app version needs a distinct download filename');
+assert.match(app,/Android app v/,
+  'show the installed app version to distinguish stale downloads');
 assert.doesNotMatch(dashboard,/Bluetooth music \(A2DP\)|MuzzleMotion-Audio/);
 assert.match(dashboard,/Phone mic \(Android app\)/,
   'Wi-Fi phone-mic feature remains available');

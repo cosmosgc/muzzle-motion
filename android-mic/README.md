@@ -13,15 +13,20 @@ suppression and echo handling vary by device; this cannot be guaranteed.
 
 1. Run `build-apk.bat` here. It needs Android SDK Platform 35, Build Tools
    35.0.0 and a JDK. It creates `build/MuzzleMotionMic.apk`, a locally signed
-   **debug APK** (not an app-store release). The signing key stays in ignored
+    **debug APK** (not an app-store release). It also creates a versioned
+    `build/MuzzleMotionMic-v<version>.apk` to prevent a cached older download
+    being mistaken for the latest build. The signing key stays in ignored
    `build/`. To update the same installed app later, keep that keystore.
-2. Copy the APK to your phone and install it, or connect a phone by USB and
-    run `adb install -r build/MuzzleMotionMic.apk`. Android may ask you to permit
+ 2. Copy the versioned APK to your phone and install it, or connect a phone by USB and
+     run `adb install -r build/MuzzleMotionMic-v1.4.apk`. Android may ask you to permit
     installing an APK from this source. Do not install an untrusted copy.
-    Version 1.3 includes the startup crash fix from 1.1: its hand-written
+    Version 1.4 includes the startup crash fix from 1.1: its hand-written
     packaging list omitted Java's generated BLE callback classes. Reinstall
     the newly built APK rather than reusing an older downloaded copy. The
     current version also reads options and device usage from the ESP32 over BLE.
+    The app displays its version below the heading; if **ESP32 USAGE · BLE**
+    is missing after installation, check that the displayed version is 1.4
+    and install the versioned APK rather than an older phone download.
 3. Flash the latest ESP32 firmware **and** filesystem image. Open the app and
    tap **Find Muzzle Motion over BLE**; grant nearby-device permission and select
    mood/overlay/brightness controls. Moods, all nine overlays and mouth styles

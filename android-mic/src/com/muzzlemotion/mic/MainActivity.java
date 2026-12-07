@@ -85,6 +85,10 @@ public final class MainActivity extends Activity {
         page.setBackgroundColor(Color.rgb(8, 13, 23));
         TextView heading = label("MUZZLE MOTION", 23, 0xFF67E8F9);
         page.addView(heading);
+        String appVersion="?";
+        try{appVersion=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+        catch(PackageManager.NameNotFoundException ignored){}
+        page.addView(label("Android app v"+appVersion,12,0xFFAABCCA));
         page.addView(label("BLE face controls · Wi-Fi microphone spectrum", 15, Color.WHITE));
         page.addView(label("BLUETOOTH CONTROLS · BLE",16,0xFF67E8F9));
         bleStatus=label("Not connected. Wi-Fi settings are unchanged.",14,0xFFB8F5FC);
