@@ -89,20 +89,19 @@ The same dashboard/API and tools run in this profile; dimensions are 64×32 or 1
 
 ### Performance baseline and hardware check
 
-PlatformIO release builds with BLE controls, read-only catalog/usage and no A2DP: WS2812B (`esp32dev`) **68,060 B static RAM / 1,204,221 B flash**; HUB75 (`esp32dev-hub75`) **112,004 B / 1,199,441 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. Removing the A2DP sink reduces flash by about 500 KB from the audio-sink build. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
+PlatformIO release builds with the prepared-column renderer, BLE catalog/usage and no A2DP: WS2812B (`esp32dev`) **68,076 B static RAM / 1,204,029 B flash**; HUB75 (`esp32dev-hub75`) **112,004 B / 1,199,157 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
 
-Living-mood optimizations skip off-eye geometry, reuse matched layer simulation state, reserve mood-name storage before rendering, and bypass face/AA/audio work during blackout and diagnostics. `test/render_bench.cpp` compares host CPU rendering using 64 frames, eight moods and soft AA (MSVC `/O2`, same machine):
+The prepared-column renderer computes x-dependent eye/mouth geometry once per column's AA samples, then reuses it across rows. Its 424-byte scratch object preserves all nine soft-AA samples, independent layers and heart-eye boops. Disabled shaders and completed scene transitions bypass their passes. WS2812 output sends 256 pixels for one panel (about 7.68 ms wire time rather than 15.36 ms); startup and a two-to-one panel switch still clear the unused tail. HUB75 brightness/OE buffers update only when brightness changes; its two-panel DMA chain remains fixed.
 
-Verified release builds with living moods and eight overlays: WS2812B **71,592 B static RAM / 1,722,201 B flash**; HUB75 **115,520 B / 1,717,277 B**. Both LittleFS images build successfully. Static RAM increased by only 80 B / 64 B over the previous four-overlay build.
+`test/render_performance.cpp` compares prepared pixels against the original sampler over animated and settled moods, all mouth styles, blink/heart transitions, layouts and AA modes. Example host benchmark (MSVC `/O2`, 40 frames, happy face, soft AA):
 
 | Logical pixels | Previous host ms/frame | Updated host ms/frame |
 | --- | ---: | ---: |
-| 16×16 | 0.525 | 0.272 |
-| 32×16 | 1.107 | 0.552 |
-| 64×32 | 4.237 | 2.211 |
-| 128×32 | 8.200 | 4.554 |
+| 16×16 | 0.273 | 0.056 |
+| 64×32 | 2.147 | 0.466 |
+| 128×32 | 4.264 | 1.046 |
 
-This comparison includes the redesigned geometry, excludes overlays/display I/O, and is **not an ESP32 FPS measurement**.
+This is a roughly 4–5× **host sampling** improvement. It excludes overlays/display I/O and is **not an ESP32 FPS prediction**.
 
 On a **physical** device, run each profile at both panel counts (especially HUB75 128×32). After warm-up, record `/api/status` `fps`, `renderMs`, `freeHeap`, `minFreeHeap` with the default face, a Studio face, each overlay enabled and disabled, and with audio/Bluetooth enabled as applicable. For example:
 
@@ -112,7 +111,7 @@ POST http://<device-ip>/api/state  {"overlay":"rain","overlaySpeed":100}
 GET  http://<device-ip>/api/status
 ```
 
-`renderMs` measures the CPU renderer including audio sampling but excludes `display.present()`, while `fps` includes display and network scheduling. Compare sustained values after several seconds, watch minimum heap after enabling HUB75 DMA, and verify the panel visually. No physical FPS/render-time/heap figures are available yet; software builds and browser simulators cannot supply them.
+`renderMs` measures the CPU renderer including audio sampling but excludes `display.present()`, while `fps` includes display and network scheduling. Compare sustained values after several seconds, watch minimum heap after enabling HUB75 DMA, and verify the panel visually. Before this optimization, a physical WS2812 device reported about 24 FPS and 23.3 ms render time over BLE. Post-optimization hardware measurements and physical HUB75 performance remain outstanding.
 
 ### Browser simulators (no panel required)
 
@@ -131,6 +130,8 @@ Host tests:
 - `node test/studio.cjs`: Studio geometry, keyframes, profiles, validation and export.
 - Compile/run `test/behavior.cpp`: exact weighted selection, disabled/rare moods, pause/restart/rollover, all four new overlays, separate heart eyes and preserved mouth, and mouth styles.
 - Compile/run `test/studio_project.cpp`: bounded upload representation, geometry validation and independent layer clocks.
+- Compile/run `test/render_performance.cpp` with optimization (MSVC `/O2`, GCC `-O2`, without fast-math): prepared/reference sampler parity and host timing.
+- Compile/run `test/display_output.cpp` with `-Itest/display_stubs` (MSVC `/Itest\display_stubs`): WS2812 active stream length, startup/tail clearing, mirrored serpentine mapping and HUB75 brightness caching.
 - Compile `test/simulation.cpp` with a host C++11 compiler (MSVC: `cl /EHsc /std:c++14 test/simulation.cpp /Fe:simulation-test.exe`; GCC: `c++ -std=c++11 test/simulation.cpp -o simulation-test`), then run it. Exercises pupil-free visor fills, angular jaw steps, morph continuity, gaze changes, blinking, AA, deterministic seeding, bounded colors under timing stalls and text clipping. Optional first argument writes a full 32×16 PPM sheet of all moods.
 
 Build firmware **and** filesystem after changes for the selected profile: `pio run -e esp32dev` or `pio run -e esp32dev-hub75`, followed by `-t buildfs` for the same environment. Upload using USB; this repository does not publish prebuilt firmware.

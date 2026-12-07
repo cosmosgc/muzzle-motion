@@ -16,6 +16,7 @@ inline Color mix(Color a, Color b, float t) {
   return Color(mix(a.r,b.r,t), mix(a.g,b.g,t), mix(a.b,b.b,t));
 }
 class Simulation {
+  friend class PreparedColumn;
   float pose[ParameterCount] = {0.82f, 1, 0, 0, 0, 0, 0.5f, 0.72f};
   float wingStyle = 0.5f, jagStyle = 0.65f;
   float gazeX = 0, gazeY = 0, velocityX = 0, velocityY = 0;

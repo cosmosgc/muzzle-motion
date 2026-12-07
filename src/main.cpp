@@ -14,6 +14,7 @@
 #include "AudioSpectrum.h"
 #include "AudioTuning.h"
 #include "FaceSimulation.h"
+#include "FaceSimulation/PreparedColumn.h"
 #include "FaceSimulation/Effects.h"
 #include "FaceSimulation/MatrixRain.h"
 #include "FaceSimulation/LightOverlays.h"
@@ -487,32 +488,37 @@ void render(uint32_t now) {
     facefx::studio::prepare(studioProject,studioFrame,eyesClockMs,mouthClockMs);
     if(booped)studioFrame.eyesEnabled=false;
   }
-  for (int y = 0; y < H; ++y) for (int x = 0; x < w; ++x) {
-    int i = y * w + x;
-    facefx::Color c;
-    if (scene == 1) c = facefx::Color(custom[i].r, custom[i].g, custom[i].b);
-    else if (face == "studio" && studioLoaded) {
-      float visorX=(x+0.5f)*(panels==1&&layout?16.0f:32.0f)/w+
-                   (panels==1&&layout==2?16.0f:0.0f);
-      uint32_t rgb=facefx::studio::pixel(studioFrame,visorX,(y+0.5f)*16.0f/H);
-      c=facefx::Color((rgb>>16)&255,(rgb>>8)&255,rgb&255);
-      if(booped) {
-        c=simulation.pixelEyes(x,y,w,H,smoothPrimary,smoothAccent,multicolor,
-                               aaMode!=0,panels==2?0:layout);
-        if(studioFrame.mouthEnabled&&facefx::studio::inside(studioFrame.path[2],visorX,(y+0.5f)*16/H))
-          c=facefx::Color((rgb>>16)&255,(rgb>>8)&255,rgb&255);
+  bool studioScene=face=="studio"&&studioLoaded;
+  bool procedural=scene!=1&&(!studioScene||booped);
+  facefx::PreparedColumn column;
+  for (int x = 0; x < w; ++x) {
+    if(procedural)column.prepare(simulation,mouthSimulation,x,w,H,
+      smoothPrimary,smoothAccent,multicolor,aaMode!=0,panels==2?0:layout);
+    for (int y = 0; y < H; ++y) {
+      int i = y * w + x;
+      facefx::Color c;
+      if (scene == 1) c = facefx::Color(custom[i].r, custom[i].g, custom[i].b);
+      else if (studioScene) {
+        float visorX=(x+0.5f)*(panels==1&&layout?16.0f:32.0f)/w+
+                     (panels==1&&layout==2?16.0f:0.0f);
+        uint32_t rgb=facefx::studio::pixel(studioFrame,visorX,(y+0.5f)*16.0f/H);
+        c=facefx::Color((rgb>>16)&255,(rgb>>8)&255,rgb&255);
+        if(booped) {
+          c=column.pixel(y,true);
+          if(studioFrame.mouthEnabled&&facefx::studio::inside(studioFrame.path[2],visorX,(y+0.5f)*16/H))
+            c=facefx::Color((rgb>>16)&255,(rgb>>8)&255,rgb&255);
+        }
+      } else c = column.pixel(y);
+      if (scene != 1) {
+        c = facefx::antialias(c, aaMode, aaThreshold / 100.0f);
+        if(shader)c = facefx::effect(c, x, y, now, shader);
       }
+      if(fade<1) {
+        facefx::Color before(transitionFrame[i].r, transitionFrame[i].g, transitionFrame[i].b);
+        c = facefx::mix(before, c, fade);
+      }
+      sceneFrame[i] = CRGB((uint8_t)c.r, (uint8_t)c.g, (uint8_t)c.b);
     }
-    else c = simulation.pixelLayers(x, y, w, H, mouthSimulation,
-                                      smoothPrimary, smoothAccent, multicolor,
-                                      aaMode != 0, panels == 2 ? 0 : layout);
-    if (scene != 1) {
-      c = facefx::antialias(c, aaMode, aaThreshold / 100.0f);
-      c = facefx::effect(c, x, y, now, shader);
-    }
-    facefx::Color before(transitionFrame[i].r, transitionFrame[i].g, transitionFrame[i].b);
-    c = facefx::mix(before, c, fade);
-    sceneFrame[i] = CRGB((uint8_t)c.r, (uint8_t)c.g, (uint8_t)c.b);
   }
   memcpy(pixels, sceneFrame, n * sizeof(CRGB));
   // Effects are a bounded procedural pass, with their own clock. Text and

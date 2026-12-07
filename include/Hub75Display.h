@@ -13,6 +13,7 @@ class Hub75Display {
   bool available = false;
   bool mirrorX = false;
   uint8_t panels = 1;
+  int lastBrightness = -1;
 public:
   Hub75Display() : config(64, 32, 2), matrix(config) {
     config.setPixelColorDepthBits(4);
@@ -30,7 +31,11 @@ public:
   }
   void present(const CRGB* pixels, uint8_t brightness) {
     if (!available) return;
-    matrix.setBrightness8(brightness);
+    // Updating brightness rewrites OE bits across the DMA buffers.
+    if(lastBrightness!=brightness) {
+      matrix.setBrightness8(brightness);
+      lastBrightness=brightness;
+    }
     for (int y = 0; y < 32; ++y) for (int x = 0; x < 128; ++x) {
       // The DMA chain is fixed at two panels so runtime panel-count changes
       // do not require reinitializing I2S. For one physical panel repeat its
