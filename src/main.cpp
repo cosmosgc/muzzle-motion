@@ -91,6 +91,7 @@ uint32_t phonePacketAt = 0;
 NimBLECharacteristic* bleControl = nullptr;
 NimBLECharacteristic* bleStatus = nullptr;
 NimBLECharacteristic* bleCatalog = nullptr;
+NimBLECharacteristic* bleUsage = nullptr;
 portMUX_TYPE bleCommandMux = portMUX_INITIALIZER_UNLOCKED;
 char bleCommand[1024] = {};
 volatile bool bleCommandPending = false;
@@ -109,6 +110,9 @@ bool blackout = false, blink = true, reactions = true, dirty = true;
 uint32_t lastFrame = 0;
 uint32_t renderMicros = 0, fpsAt = 0, frameCounter = 0;
 float measuredFps = 0;
+uint32_t loopActivityAt = 0, loopActiveMicros = 0;
+// Published in tenths from the Arduino loop; BLE reads happen on another task.
+volatile uint32_t usageFpsTenths = 0, usageRenderTenths = 0, usageLoopTenths = 0;
 uint32_t reactionStart = 0, lastBoop = 0, diagnosticStart = 0;
 bool reacting = false, boopSeen = false, sensorLow = false, sensorLatched = false;
 uint32_t sensorChanged = 0;
@@ -153,7 +157,37 @@ const char* const BLE_SERVICE_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670000";
 const char* const BLE_CONTROL_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670001";
 const char* const BLE_STATUS_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670002";
 const char* const BLE_CATALOG_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670003";
+const char* const BLE_USAGE_UUID="89f1a4b0-32c7-4c1c-9b3e-1d6f70670004";
 const char* overlayName(int mode);
+const char* resetReasonName() {
+  switch(esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power-on";
+    case ESP_RST_EXT: return "external";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "int-wdt";
+    case ESP_RST_TASK_WDT: return "task-wdt";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep-sleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    default: return "other";
+  }
+}
+void addUsage(JsonDocument& d) {
+  d["uptimeMs"]=millis();
+  d["freeHeap"]=ESP.getFreeHeap();
+  d["minFreeHeap"]=ESP.getMinFreeHeap();
+  d["heapSize"]=ESP.getHeapSize();
+  d["largestAlloc"]=ESP.getMaxAllocHeap();
+  d["fps"]=usageFpsTenths/10.0f;
+  d["renderMs"]=usageRenderTenths/10.0f;
+  // Active loop wall-time excludes delay(1), but includes preemption by radio tasks.
+  // This is NOT total dual-core CPU utilization.
+  d["loopActivePct"]=usageLoopTenths/10.0f;
+  d["firmwareBytes"]=ESP.getSketchSize();
+  d["flashBytes"]=ESP.getFlashChipSize();
+  d["resetReason"]=resetReasonName();
+}
 void bleReply(bool ok,const char* message) {
   if(!bleStatus)return;
   JsonDocument d;
@@ -181,6 +215,14 @@ void fillBleCatalog() {
   String payload;serializeJson(d,payload);
   bleCatalog->setValue(reinterpret_cast<const uint8_t*>(payload.c_str()),payload.length());
 }
+class BleUsageCallbacks : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* characteristic) override {
+    JsonDocument d;
+    addUsage(d);
+    String payload;serializeJson(d,payload);
+    characteristic->setValue(reinterpret_cast<const uint8_t*>(payload.c_str()),payload.length());
+  }
+};
 class BleControlCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* characteristic) override {
     std::string value=characteristic->getValue();
@@ -209,7 +251,9 @@ void startBleControls() {
   bleStatus=service->createCharacteristic(BLE_STATUS_UUID,
                                            NIMBLE_PROPERTY::READ|NIMBLE_PROPERTY::NOTIFY);
   bleCatalog=service->createCharacteristic(BLE_CATALOG_UUID,NIMBLE_PROPERTY::READ);
+  bleUsage=service->createCharacteristic(BLE_USAGE_UUID,NIMBLE_PROPERTY::READ);
   bleControl->setCallbacks(new BleControlCallbacks());
+  bleUsage->setCallbacks(new BleUsageCallbacks());
   fillBleCatalog();
   service->start();
   bleReply(true,"Ready");
@@ -1062,6 +1106,10 @@ void status() {
   d["uptimeMs"] = millis(); d["freeHeap"] = ESP.getFreeHeap();
   d["fps"] = measuredFps; d["renderMs"] = renderMicros / 1000.0f;
   d["minFreeHeap"] = ESP.getMinFreeHeap();
+  d["heapSize"] = ESP.getHeapSize(); d["largestAlloc"] = ESP.getMaxAllocHeap();
+  d["loopActivePct"] = usageLoopTenths / 10.0f;
+  d["firmwareBytes"] = ESP.getSketchSize(); d["flashBytes"] = ESP.getFlashChipSize();
+  d["resetReason"] = resetReasonName();
   d["studioLoaded"] = studioLoaded;
   d["studioCompatible"] = studioCompatible();
   d["clients"] = WiFi.softAPgetStationNum();
@@ -1226,6 +1274,7 @@ void setup() {
   moodCycle.seed(esp_random());moodCycle.restart(moodCycleSettings);
   simulationAt = millis();
   startupAt = simulationAt;
+  loopActivityAt = simulationAt;
   smoothPrimary = floatColor(color); smoothAccent = floatColor(accent);
   server.on("/", HTTP_GET, []() {
     File f = LittleFS.open("/index.html", "r");
@@ -1260,6 +1309,7 @@ void setup() {
 }
 
 void loop() {
+  uint32_t activeStarted=micros();
   server.handleClient();
   uint32_t now = millis();
   manageNetwork(now);
@@ -1289,6 +1339,7 @@ void loop() {
     uint32_t started = micros();
     render(now);
     renderMicros = micros() - started;
+    usageRenderTenths=(renderMicros+50)/100;
     // The mask clips the composed face, but diagnostic patterns and blackout
     // are intentional final overrides.
     if (!blackout && diagnostic == "none")
@@ -1298,8 +1349,16 @@ void loop() {
     ++frameCounter;
     if (now - fpsAt >= 1000) {
       measuredFps = frameCounter * 1000.0f / (now - fpsAt);
+      usageFpsTenths=(uint32_t)(measuredFps*10+0.5f);
       frameCounter = 0; fpsAt = now;
     }
+  }
+  loopActiveMicros+=micros()-activeStarted;
+  uint32_t activityNow=millis(), activityElapsed=activityNow-loopActivityAt;
+  if(activityElapsed>=1000) {
+    usageLoopTenths=(uint32_t)fminf(1000.0f,
+      loopActiveMicros*1000.0f/(activityElapsed*1000.0f));
+    loopActiveMicros=0;loopActivityAt=activityNow;
   }
   delay(1);
 }

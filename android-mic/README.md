@@ -18,10 +18,10 @@ suppression and echo handling vary by device; this cannot be guaranteed.
 2. Copy the APK to your phone and install it, or connect a phone by USB and
     run `adb install -r build/MuzzleMotionMic.apk`. Android may ask you to permit
     installing an APK from this source. Do not install an untrusted copy.
-    Version 1.2 includes the startup crash fix from 1.1: its hand-written
+    Version 1.3 includes the startup crash fix from 1.1: its hand-written
     packaging list omitted Java's generated BLE callback classes. Reinstall
     the newly built APK rather than reusing an older downloaded copy. The
-    current version also reads all options from the new ESP32 BLE catalog.
+    current version also reads options and device usage from the ESP32 over BLE.
 3. Flash the latest ESP32 firmware **and** filesystem image. Open the app and
    tap **Find Muzzle Motion over BLE**; grant nearby-device permission and select
    mood/overlay/brightness controls. Moods, all nine overlays and mouth styles
@@ -33,6 +33,13 @@ suppression and echo handling vary by device; this cannot be guaranteed.
     If the catalog reads as `*` or another non-JSON value, reflash the current
     firmware: the first catalog build accidentally sent pointer bytes instead
     of JSON over BLE. The corrected build is served by `install.php`.
+    Tap **Refresh ESP32 usage** to read uptime, last reset reason, dynamic heap free/total,
+    minimum free since boot, largest allocatable block, firmware/flash sizes,
+    frame rate, render time and main-loop active time directly over BLE.
+    The loop percentage is a wall-time estimate (including radio task
+    preemption), **not** true dual-core CPU utilization. An older firmware
+    without the usage characteristic still supports face controls but cannot
+    provide these diagnostics.
    Wi‑Fi remains enabled and its dashboard/API are unchanged.
 4. For phone-mic bars, separately select **Phone mic (Android app)** in the
    dashboard's Effects tab. Put your phone on the ESP32 hotspot, or preferably

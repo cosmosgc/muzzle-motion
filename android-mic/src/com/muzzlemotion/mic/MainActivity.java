@@ -51,6 +51,7 @@ public final class MainActivity extends Activity {
     private static final UUID BLE_CONTROL=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670001");
     private static final UUID BLE_STATUS=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670002");
     private static final UUID BLE_CATALOG=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670003");
+    private static final UUID BLE_USAGE=UUID.fromString("89f1a4b0-32c7-4c1c-9b3e-1d6f70670004");
     private static final UUID CCCD=UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private volatile boolean running = false;
     private Thread worker;
@@ -61,9 +62,12 @@ public final class MainActivity extends Activity {
     private Bars bars;
     private BluetoothGatt gatt;
     private BluetoothGattCharacteristic controlCharacteristic;
+    private volatile BluetoothGattCharacteristic usageCharacteristic;
     private BluetoothLeScanner scanner;
     private TextView bleStatus;
+    private TextView usageText;
     private Button bleConnect;
+    private Button usageRefresh;
     private SeekBar brightnessControl;
     private LinearLayout moodsContainer, overlaysContainer, mouthsContainer;
     private volatile boolean catalogLoaded=false;
@@ -111,6 +115,14 @@ public final class MainActivity extends Activity {
         page.addView(brightnessControl);
         page.addView(actionButton("Enable boop reactions",()->sendBle("{\"reactions\":true}")));
         page.addView(actionButton("Boop ♥",()->sendBle("{\"boopNow\":true}")));
+        page.addView(label("ESP32 USAGE · BLE",16,0xFF67E8F9));
+        usageText=label("Connect over BLE to read device usage.",14,0xFFB8F5FC);
+        page.addView(usageText);
+        usageRefresh=actionButton("Refresh ESP32 usage",this::refreshUsage);
+        usageRefresh.setEnabled(false);
+        page.addView(usageRefresh);
+        page.addView(label("Main-loop active time is an estimate, not total CPU utilization. " +
+            "It includes time when Wi-Fi/BLE tasks interrupt the loop.",13,0xFFAABCCA));
         page.addView(label("Only BLE control is used; the ESP32 does not receive phone media audio. " +
             "Wi-Fi stays available for the dashboard and phone-mic feature.",13,0xFFAABCCA));
         page.addView(label("PHONE MICROPHONE · OVER WI-FI",16,0xFF67E8F9));
@@ -175,6 +187,48 @@ public final class MainActivity extends Activity {
             catalogLoaded=true;
         }catch(Exception error){
             bleStatus.setText("Cannot load BLE options: "+error.getMessage());
+        }
+    }
+    private void refreshUsage(){
+        BluetoothGatt connection=gatt;
+        BluetoothGattCharacteristic usage=usageCharacteristic;
+        if(connection==null||usage==null){
+            usageText.setText("Connect to updated ESP32 firmware over BLE first.");return;
+        }
+        usageRefresh.setEnabled(false);
+        try{
+            if(!connection.readCharacteristic(usage)){
+                usageRefresh.setEnabled(true);
+                usageText.setText("BLE is busy. Tap Refresh again.");
+            }
+        }catch(SecurityException error){
+            usageRefresh.setEnabled(true);
+            usageText.setText("Bluetooth permission denied.");
+        }
+    }
+    private void showUsage(String payload){
+        try{
+            JSONObject data=new JSONObject(payload);
+            long uptime=data.getLong("uptimeMs")/1000;
+            int free=data.getInt("freeHeap"), total=data.getInt("heapSize");
+            int minimum=data.getInt("minFreeHeap"), largest=data.getInt("largestAlloc");
+            if(total<=0||free<0||free>total||minimum<0||largest<0)
+                throw new org.json.JSONException("Invalid heap values");
+            usageText.setText(String.format(java.util.Locale.US,
+                "Uptime: %dh %dm %ds\n"+
+                "Last reset: %s\n"+
+                "Heap: %,d / %,d bytes free (%.1f%% used)\n"+
+                "Largest allocation: %,d bytes · lowest free: %,d bytes\n"+
+                "Firmware: %,d bytes · flash chip: %,d bytes\n"+
+                "FPS: %.1f · render: %.1f ms\n"+
+                "Main-loop active: %.1f%% (not total CPU)",
+                uptime/3600,(uptime/60)%60,uptime%60,data.getString("resetReason"),
+                free,total,(total-free)*100.0/total,largest,minimum,
+                data.getLong("firmwareBytes"),data.getLong("flashBytes"),
+                data.getDouble("fps"),data.getDouble("renderMs"),
+                data.getDouble("loopActivePct")));
+        }catch(Exception error){
+            usageText.setText("Invalid ESP32 usage data: "+error.getMessage());
         }
     }
 
@@ -249,12 +303,15 @@ public final class MainActivity extends Activity {
                     if(!connection.requestMtu(256))connection.discoverServices();
                 }catch(SecurityException ignored){connection.discoverServices();}
             }else if(newState==BluetoothProfile.STATE_DISCONNECTED){
+                usageCharacteristic=null;
                 runOnUiThread(()->{
                     catalogLoaded=false;
                     moodsContainer.removeAllViews();overlaysContainer.removeAllViews();
                     mouthsContainer.removeAllViews();
                     bleStatus.setText("BLE disconnected.");
                     bleConnect.setText("Find Muzzle Motion over BLE");
+                    usageRefresh.setEnabled(false);
+                    usageText.setText("Connect over BLE to read device usage.");
                 });
                 connection.close();if(gatt==connection)gatt=null;controlCharacteristic=null;
             }
@@ -268,12 +325,13 @@ public final class MainActivity extends Activity {
             BluetoothGattCharacteristic control=service==null?null:service.getCharacteristic(BLE_CONTROL);
             BluetoothGattCharacteristic state=service==null?null:service.getCharacteristic(BLE_STATUS);
             BluetoothGattCharacteristic catalog=service==null?null:service.getCharacteristic(BLE_CATALOG);
+            BluetoothGattCharacteristic usage=service==null?null:service.getCharacteristic(BLE_USAGE);
             if(status!=BluetoothGatt.GATT_SUCCESS||control==null||state==null||catalog==null){
                 runOnUiThread(()->bleStatus.setText("Device service mismatch; update the ESP32 firmware."));
                 try{connection.disconnect();}catch(SecurityException ignored){}
                 connection.close();gatt=null;return;
             }
-            gatt=connection;controlCharacteristic=control;
+            gatt=connection;controlCharacteristic=control;usageCharacteristic=usage;
             try{
                 connection.setCharacteristicNotification(state,true);
                 BluetoothGattDescriptor descriptor=state.getDescriptor(CCCD);
@@ -283,7 +341,10 @@ public final class MainActivity extends Activity {
                 }else connection.readCharacteristic(catalog);
             }catch(SecurityException ignored){}
             runOnUiThread(()->{bleConnect.setText("Disconnect BLE");
-                bleStatus.setText("Connected over BLE. Wi-Fi remains available.");});
+                bleStatus.setText("Connected over BLE. Wi-Fi remains available.");
+                usageRefresh.setEnabled(usage!=null);
+                usageText.setText(usage==null?"Usage requires updated ESP32 firmware.":
+                    "Tap Refresh to read ESP32 usage.");});
         }
         @Override public void onCharacteristicChanged(BluetoothGatt connection,
                                                         BluetoothGattCharacteristic characteristic){
@@ -305,6 +366,15 @@ public final class MainActivity extends Activity {
             }else if(status==BluetoothGatt.GATT_SUCCESS&&BLE_STATUS.equals(characteristic.getUuid())){
                 String payload=new String(characteristic.getValue(),StandardCharsets.UTF_8);
                 runOnUiThread(()->showBleStatus(payload));
+            }else if(BLE_USAGE.equals(characteristic.getUuid())){
+                String payload=status==BluetoothGatt.GATT_SUCCESS?
+                    new String(characteristic.getValue(),StandardCharsets.UTF_8):null;
+                runOnUiThread(()->{
+                    if(gatt!=connection)return;
+                    usageRefresh.setEnabled(true);
+                    if(payload==null)usageText.setText("BLE usage read failed ("+status+").");
+                    else showUsage(payload);
+                });
             }
         }
         @Override public void onCharacteristicWrite(BluetoothGatt connection,
