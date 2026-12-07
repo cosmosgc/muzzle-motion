@@ -38,7 +38,9 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.UUID;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -119,11 +121,10 @@ public final class MainActivity extends Activity {
         page.addView(brightnessControl);
         page.addView(actionButton("Enable boop reactions",()->sendBle("{\"reactions\":true}")));
         page.addView(actionButton("Boop ♥",()->sendBle("{\"boopNow\":true}")));
-        page.addView(label("ESP32 USAGE · BLE",16,0xFF67E8F9));
-        usageText=label("Connect over BLE to read device usage.",14,0xFFB8F5FC);
+        page.addView(label("ESP32 USAGE · BLE / WI-FI",16,0xFF67E8F9));
+        usageText=label("Tap Refresh to read usage over BLE or Wi-Fi.",14,0xFFB8F5FC);
         page.addView(usageText);
         usageRefresh=actionButton("Refresh ESP32 usage",this::refreshUsage);
-        usageRefresh.setEnabled(false);
         page.addView(usageRefresh);
         page.addView(label("Main-loop active time is an estimate, not total CPU utilization. " +
             "It includes time when Wi-Fi/BLE tasks interrupt the loop.",13,0xFFAABCCA));
@@ -196,9 +197,7 @@ public final class MainActivity extends Activity {
     private void refreshUsage(){
         BluetoothGatt connection=gatt;
         BluetoothGattCharacteristic usage=usageCharacteristic;
-        if(connection==null||usage==null){
-            usageText.setText("Connect to updated ESP32 firmware over BLE first.");return;
-        }
+        if(connection==null||usage==null){refreshUsageWifi();return;}
         usageRefresh.setEnabled(false);
         try{
             if(!connection.readCharacteristic(usage)){
@@ -209,6 +208,48 @@ public final class MainActivity extends Activity {
             usageRefresh.setEnabled(true);
             usageText.setText("Bluetooth permission denied.");
         }
+    }
+    private void refreshUsageWifi(){
+        String ip=privateIp(address.getText().toString());
+        if(ip==null){
+            usageText.setText("Enter the ESP32 private IP address below, then retry.");return;
+        }
+        usageRefresh.setEnabled(false);
+        usageText.setText("Reading ESP32 usage over Wi-Fi at "+ip+"…");
+        new Thread(()->{
+            HttpURLConnection connection=null;
+            try{
+                connection=(HttpURLConnection)new URL("http://"+ip+"/api/status").openConnection();
+                connection.setConnectTimeout(3000);
+                connection.setReadTimeout(3000);
+                connection.setRequestMethod("GET");
+                int code=connection.getResponseCode();
+                if(code!=200)throw new IOException("HTTP "+code);
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                try(InputStream input=connection.getInputStream()){
+                    byte[] chunk=new byte[1024];
+                    int count;
+                    while((count=input.read(chunk))!=-1){
+                        if(bytes.size()+count>4096)throw new IOException("Response too large");
+                        bytes.write(chunk,0,count);
+                    }
+                }
+                String payload=new String(bytes.toByteArray(),StandardCharsets.UTF_8);
+                runOnUiThread(()->{
+                    usageRefresh.setEnabled(true);
+                    showUsage(payload);
+                });
+            }catch(Exception error){
+                String message=error.getMessage();
+                runOnUiThread(()->{
+                    usageRefresh.setEnabled(true);
+                    usageText.setText("Wi-Fi usage unavailable at "+ip+
+                        " (connect to the ESP32 hotspot/LAN): "+message);
+                });
+            }finally{
+                if(connection!=null)connection.disconnect();
+            }
+        },"muzzle-usage").start();
     }
     private void showUsage(String payload){
         try{
@@ -314,8 +355,8 @@ public final class MainActivity extends Activity {
                     mouthsContainer.removeAllViews();
                     bleStatus.setText("BLE disconnected.");
                     bleConnect.setText("Find Muzzle Motion over BLE");
-                    usageRefresh.setEnabled(false);
-                    usageText.setText("Connect over BLE to read device usage.");
+                    usageRefresh.setEnabled(true);
+                    usageText.setText("Tap Refresh to read usage over Wi-Fi.");
                 });
                 connection.close();if(gatt==connection)gatt=null;controlCharacteristic=null;
             }
@@ -346,9 +387,10 @@ public final class MainActivity extends Activity {
             }catch(SecurityException ignored){}
             runOnUiThread(()->{bleConnect.setText("Disconnect BLE");
                 bleStatus.setText("Connected over BLE. Wi-Fi remains available.");
-                usageRefresh.setEnabled(usage!=null);
-                usageText.setText(usage==null?"Usage requires updated ESP32 firmware.":
-                    "Tap Refresh to read ESP32 usage.");});
+                usageRefresh.setEnabled(true);
+                usageText.setText(usage==null?
+                    "BLE usage not in Android's service list. Refresh will use Wi-Fi.":
+                    "Tap Refresh to read ESP32 usage over BLE.");});
         }
         @Override public void onCharacteristicChanged(BluetoothGatt connection,
                                                         BluetoothGattCharacteristic characteristic){

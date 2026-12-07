@@ -18,14 +18,14 @@ suppression and echo handling vary by device; this cannot be guaranteed.
     being mistaken for the latest build. The signing key stays in ignored
    `build/`. To update the same installed app later, keep that keystore.
  2. Copy the versioned APK to your phone and install it, or connect a phone by USB and
-     run `adb install -r build/MuzzleMotionMic-v1.4.apk`. Android may ask you to permit
+     run `adb install -r build/MuzzleMotionMic-v1.5.apk`. Android may ask you to permit
     installing an APK from this source. Do not install an untrusted copy.
-    Version 1.4 includes the startup crash fix from 1.1: its hand-written
+    Version 1.5 includes the startup crash fix from 1.1: its hand-written
     packaging list omitted Java's generated BLE callback classes. Reinstall
     the newly built APK rather than reusing an older downloaded copy. The
     current version also reads options and device usage from the ESP32 over BLE.
-    The app displays its version below the heading; if **ESP32 USAGE · BLE**
-    is missing after installation, check that the displayed version is 1.4
+    The app displays its version below the heading; if **ESP32 USAGE · BLE / WI-FI**
+    is missing after installation, check that the displayed version is 1.5
     and install the versioned APK rather than an older phone download.
 3. Flash the latest ESP32 firmware **and** filesystem image. Open the app and
    tap **Find Muzzle Motion over BLE**; grant nearby-device permission and select
@@ -42,9 +42,13 @@ suppression and echo handling vary by device; this cannot be guaranteed.
     minimum free since boot, largest allocatable block, firmware/flash sizes,
     frame rate, render time and main-loop active time directly over BLE.
     The loop percentage is a wall-time estimate (including radio task
-    preemption), **not** true dual-core CPU utilization. An older firmware
-    without the usage characteristic still supports face controls but cannot
-    provide these diagnostics.
+    preemption), **not** true dual-core CPU utilization. If Android has cached
+    an older BLE service list that lacks the usage characteristic, Refresh
+    falls back to `GET /api/status` over Wi-Fi using the IP address entered
+    below the panel. Connect the phone to the ESP32 hotspot or the same LAN;
+    Bluetooth alone is not enough for the fallback. The app never sends Wi-Fi
+    credentials. An older firmware without usage fields cannot provide all
+    these diagnostics.
    Wi‑Fi remains enabled and its dashboard/API are unchanged.
 4. For phone-mic bars, separately select **Phone mic (Android app)** in the
    dashboard's Effects tab. Put your phone on the ESP32 hotspot, or preferably

@@ -50,6 +50,11 @@ for(const key of ['uptimeMs','freeHeap','minFreeHeap','heapSize','largestAlloc',
 assert.match(firmware,/bleUsage=service->createCharacteristic\(BLE_USAGE_UUID,NIMBLE_PROPERTY::READ\)/);
 assert.match(app,/readCharacteristic\(usage\)/);
 assert.match(app,/not total CPU/);
+assert.match(app,/if\(connection==null\|\|usage==null\)\{refreshUsageWifi\(\);return;\}/,
+  'missing or cached BLE usage characteristic should fall back to Wi-Fi');
+assert.match(app,/new URL\("http:\/\/"\+ip\+"\/api\/status"\)/);
+assert.match(app,/String ip=privateIp\(address\.getText\(\)\.toString\(\)\)/,
+  'Wi-Fi usage must use the same private-IP validation as the phone microphone');
 assert.doesNotMatch(firmware,/ble(?:Status|Catalog)->setValue\(\s*payload\.c_str\(\)\s*\)/,
   'single-argument NimBLE setValue(const char*) mistakenly stores pointer bytes');
 assert.match(firmware,/advertising->setScanResponse\(true\)/);
