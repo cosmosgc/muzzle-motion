@@ -70,6 +70,16 @@ public final class MainActivity extends Activity {
     private TextView usageText;
     private Button bleConnect;
     private Button usageRefresh;
+    private int usageRequestId=0;
+    private boolean usagePending=false, usageBlePending=false;
+    private final Runnable usageTimeout=()->{
+        if(!usageBlePending)return;
+        usageBlePending=false;
+        // A timed-out GATT read may complete late. Use Wi-Fi until reconnect
+        // rather than confusing that callback with another usage read.
+        usageCharacteristic=null;
+        refreshUsageWifi();
+    };
     private SeekBar brightnessControl;
     private LinearLayout moodsContainer, overlaysContainer, mouthsContainer;
     private volatile boolean catalogLoaded=false;
@@ -123,7 +133,19 @@ public final class MainActivity extends Activity {
         page.addView(actionButton("Boop ♥",()->sendBle("{\"boopNow\":true}")));
         page.addView(label("ESP32 USAGE · BLE / WI-FI",16,0xFF67E8F9));
         usageText=label("Tap Refresh to read usage over BLE or Wi-Fi.",14,0xFFB8F5FC);
+        usageText.setTextIsSelectable(true);
         page.addView(usageText);
+        TextView addressLabel=label("ESP32 IP · Wi-Fi diagnostics and microphone",14,0xFFAABCCA);
+        page.addView(addressLabel);
+        address = new EditText(this);
+        address.setId(View.generateViewId());
+        addressLabel.setLabelFor(address.getId());
+        address.setText(getPreferences(0).getString("ip", "192.168.4.1"));
+        address.setSingleLine(true);
+        address.setTextColor(Color.WHITE);
+        address.setHintTextColor(0xFF9AB2C5);
+        address.setHint("192.168.4.1");
+        page.addView(address);
         usageRefresh=actionButton("Refresh ESP32 usage",this::refreshUsage);
         page.addView(usageRefresh);
         page.addView(label("Main-loop active time is an estimate, not total CPU utilization. " +
@@ -132,13 +154,6 @@ public final class MainActivity extends Activity {
             "Wi-Fi stays available for the dashboard and phone-mic feature.",13,0xFFAABCCA));
         page.addView(label("PHONE MICROPHONE · OVER WI-FI",16,0xFF67E8F9));
         page.addView(label("Frequency bars from your phone microphone", 15, Color.WHITE));
-        page.addView(label("ESP32 IP address (same Wi-Fi as this phone)", 14, 0xFFAABCCA));
-        address = new EditText(this);
-        address.setText(getPreferences(0).getString("ip", "192.168.4.1"));
-        address.setSingleLine(true);
-        address.setTextColor(Color.WHITE);
-        address.setHintTextColor(0xFF9AB2C5);
-        page.addView(address);
         toggle = new Button(this);
         toggle.setText("Start microphone spectrum");
         toggle.setOnClickListener(v -> { if (running) stop(); else requestStart(); });
@@ -195,25 +210,39 @@ public final class MainActivity extends Activity {
         }
     }
     private void refreshUsage(){
+        if(usagePending)return;
         BluetoothGatt connection=gatt;
         BluetoothGattCharacteristic usage=usageCharacteristic;
         if(connection==null||usage==null){refreshUsageWifi();return;}
+        usagePending=true;usageBlePending=true;++usageRequestId;
         usageRefresh.setEnabled(false);
+        usageText.setText("Reading ESP32 usage over BLE…");
         try{
             if(!connection.readCharacteristic(usage)){
-                usageRefresh.setEnabled(true);
+                finishUsageRequest();
                 usageText.setText("BLE is busy. Tap Refresh again.");
-            }
+            }else mainHandler.postDelayed(usageTimeout,8000);
         }catch(SecurityException error){
-            usageRefresh.setEnabled(true);
+            finishUsageRequest();
             usageText.setText("Bluetooth permission denied.");
         }
     }
+    private void finishUsageRequest(){
+        mainHandler.removeCallbacks(usageTimeout);
+        usagePending=false;usageBlePending=false;
+        usageRefresh.setEnabled(true);
+    }
     private void refreshUsageWifi(){
+        mainHandler.removeCallbacks(usageTimeout);
+        usageBlePending=false;
+        final int request=++usageRequestId;
         String ip=privateIp(address.getText().toString());
         if(ip==null){
-            usageText.setText("Enter the ESP32 private IP address below, then retry.");return;
+            finishUsageRequest();
+            usageText.setText("Enter the ESP32 private IP address above, then retry.");return;
         }
+        getPreferences(0).edit().putString("ip",ip).apply();
+        usagePending=true;
         usageRefresh.setEnabled(false);
         usageText.setText("Reading ESP32 usage over Wi-Fi at "+ip+"…");
         new Thread(()->{
@@ -222,6 +251,7 @@ public final class MainActivity extends Activity {
                 connection=(HttpURLConnection)new URL("http://"+ip+"/api/status").openConnection();
                 connection.setConnectTimeout(3000);
                 connection.setReadTimeout(3000);
+                connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("GET");
                 int code=connection.getResponseCode();
                 if(code!=200)throw new IOException("HTTP "+code);
@@ -236,13 +266,15 @@ public final class MainActivity extends Activity {
                 }
                 String payload=new String(bytes.toByteArray(),StandardCharsets.UTF_8);
                 runOnUiThread(()->{
-                    usageRefresh.setEnabled(true);
-                    showUsage(payload);
+                    if(request!=usageRequestId)return;
+                    finishUsageRequest();
+                    showUsage(payload,"Wi-Fi · "+ip);
                 });
             }catch(Exception error){
                 String message=error.getMessage();
                 runOnUiThread(()->{
-                    usageRefresh.setEnabled(true);
+                    if(request!=usageRequestId)return;
+                    finishUsageRequest();
                     usageText.setText("Wi-Fi usage unavailable at "+ip+
                         " (connect to the ESP32 hotspot/LAN): "+message);
                 });
@@ -251,7 +283,7 @@ public final class MainActivity extends Activity {
             }
         },"muzzle-usage").start();
     }
-    private void showUsage(String payload){
+    private void showUsage(String payload,String source){
         try{
             JSONObject data=new JSONObject(payload);
             long uptime=data.getLong("uptimeMs")/1000;
@@ -260,13 +292,14 @@ public final class MainActivity extends Activity {
             if(total<=0||free<0||free>total||minimum<0||largest<0)
                 throw new org.json.JSONException("Invalid heap values");
             usageText.setText(String.format(java.util.Locale.US,
-                "Uptime: %dh %dm %ds\n"+
+                "%s · updated %s\nUptime: %dh %dm %ds\n"+
                 "Last reset: %s\n"+
                 "Heap: %,d / %,d bytes free (%.1f%% used)\n"+
                 "Largest allocation: %,d bytes · lowest free: %,d bytes\n"+
                 "Firmware: %,d bytes · flash chip: %,d bytes\n"+
                 "FPS: %.1f · render: %.1f ms\n"+
                 "Main-loop active: %.1f%% (not total CPU)",
+                source,java.text.DateFormat.getTimeInstance().format(new java.util.Date()),
                 uptime/3600,(uptime/60)%60,uptime%60,data.getString("resetReason"),
                 free,total,(total-free)*100.0/total,largest,minimum,
                 data.getLong("firmwareBytes"),data.getLong("flashBytes"),
@@ -355,8 +388,10 @@ public final class MainActivity extends Activity {
                     mouthsContainer.removeAllViews();
                     bleStatus.setText("BLE disconnected.");
                     bleConnect.setText("Find Muzzle Motion over BLE");
-                    usageRefresh.setEnabled(true);
-                    usageText.setText("Tap Refresh to read usage over Wi-Fi.");
+                    if(usageBlePending) {
+                        ++usageRequestId;finishUsageRequest();
+                        usageText.setText("BLE disconnected. Tap Refresh to use Wi-Fi.");
+                    }
                 });
                 connection.close();if(gatt==connection)gatt=null;controlCharacteristic=null;
             }
@@ -387,8 +422,8 @@ public final class MainActivity extends Activity {
             }catch(SecurityException ignored){}
             runOnUiThread(()->{bleConnect.setText("Disconnect BLE");
                 bleStatus.setText("Connected over BLE. Wi-Fi remains available.");
-                usageRefresh.setEnabled(true);
-                usageText.setText(usage==null?
+                usageRefresh.setEnabled(!usagePending);
+                if(!usagePending)usageText.setText(usage==null?
                     "BLE usage not in Android's service list. Refresh will use Wi-Fi.":
                     "Tap Refresh to read ESP32 usage over BLE.");});
         }
@@ -416,10 +451,12 @@ public final class MainActivity extends Activity {
                 String payload=status==BluetoothGatt.GATT_SUCCESS?
                     new String(characteristic.getValue(),StandardCharsets.UTF_8):null;
                 runOnUiThread(()->{
-                    if(gatt!=connection)return;
-                    usageRefresh.setEnabled(true);
-                    if(payload==null)usageText.setText("BLE usage read failed ("+status+").");
-                    else showUsage(payload);
+                    if(gatt!=connection||!usageBlePending)return;
+                    if(payload==null)refreshUsageWifi();
+                    else {
+                        finishUsageRequest();
+                        showUsage(payload,"BLE");
+                    }
                 });
             }
         }
@@ -610,6 +647,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         stop(); // no background recording or foreground-service permission
+        ++usageRequestId;
+        if(usagePending)usageText.setText("Usage read cancelled. Tap Refresh to retry.");
+        finishUsageRequest();
         if(scanning)finishScan();
         disconnectBle();
         super.onStop();

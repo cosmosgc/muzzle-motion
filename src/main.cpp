@@ -1335,6 +1335,9 @@ void loop() {
     processingBle=false;
     bleCurrentCommand="";
   }
+  // Commands may start a reaction or reset simulationAt using a newer millis().
+  // Refresh before elapsed-time subtraction to avoid unsigned underflow.
+  now=millis();
   readSensor(now);
   if (reacting && now - reactionStart >= (uint32_t)boopDurationMs) { reacting = false; dirty = true; }
   if (diagnostic != "none" && now - diagnosticStart >= 10000) {

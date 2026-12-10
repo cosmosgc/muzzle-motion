@@ -5,6 +5,11 @@ const vm = require('node:vm');
 const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '../data/index.html'), 'utf8');
 const script = html.split('<script>')[1].split('</script>')[0];
+// <output> is labelable too: an implicit label binds to it before the slider.
+for(const [,attributes,body] of html.matchAll(/<label([^>]*)>([\s\S]*?)<\/label>/g)){
+  const slider=body.match(/<input id="([^"]+)" type="range"/);
+  if(slider)assert(attributes.includes(`for="${slider[1]}"`),`accessible slider label: ${slider[1]}`);
+}
 const studioModel=require('../studio/model.js');
 const elements = new Map(), all = [], calls = [], timers = [];
 function element(attributes = '') {

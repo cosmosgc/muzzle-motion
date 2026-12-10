@@ -56,6 +56,10 @@ API: GET/POST `/api/state`, GET/POST/DELETE `/api/studio`, POST `/api/save`, GET
 
 `/api/status` also exposes `heapSize`, `largestAlloc`, `firmwareBytes`, `flashBytes`, `resetReason` and `loopActivePct`. `loopActivePct` is active main-loop wall time between deliberate `delay(1)` calls; Wi‑Fi/BLE preemption can be counted as active. It is a diagnostic estimate, **not** per-core or whole-chip CPU utilization. Heap totals are dynamic-capable heap, not the static RAM usage reported by PlatformIO.
 
+For read-only desktop BLE checks, use [`tools/ble_inspect.py`](tools/README.md).
+Android v1.6 adds an eight-second BLE usage timeout with Wi-Fi fallback,
+source/timestamp labels, and cancellation of late updates after leaving the app.
+
 New endpoints:
 
 ```text
@@ -89,7 +93,7 @@ The same dashboard/API and tools run in this profile; dimensions are 64×32 or 1
 
 ### Performance baseline and hardware check
 
-PlatformIO release builds with the bounded prepared-column renderer, HUB75 run batching, BLE catalog/usage and no A2DP: WS2812B (`esp32dev`) **68,076 B static RAM / 1,204,253 B flash**; HUB75 (`esp32dev-hub75`) **112,004 B / 1,199,561 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
+PlatformIO release builds with the bounded prepared-column renderer, HUB75 run batching, BLE catalog/usage, refreshed post-command timing and no A2DP: WS2812B (`esp32dev`) **68,076 B static RAM / 1,204,257 B flash**; HUB75 (`esp32dev-hub75`) **112,004 B / 1,199,565 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
 
 The prepared-column renderer computes x-dependent eye/mouth geometry once per column's AA samples, then reuses it across rows. Conservative vertical bounds now skip off-shape samples, and the x-dependent wedge/oval terms are cached too. Its 496-byte scratch object (72 bytes more than the first prepared-column implementation) preserves all nine soft-AA samples, independent layers and heart-eye boops. Disabled shaders and completed scene transitions bypass their passes. WS2812 output sends 256 pixels for one panel (about 7.68 ms wire time rather than 15.36 ms); startup and a two-to-one panel switch still clear the unused tail. HUB75 brightness/OE buffers update only when brightness changes; its two-panel DMA chain remains fixed.
 
@@ -138,4 +142,4 @@ Host tests:
 
 Build firmware **and** filesystem after changes for the selected profile: `pio run -e esp32dev` or `pio run -e esp32dev-hub75`, followed by `-t buildfs` for the same environment. Upload using USB; this repository does not publish prebuilt firmware.
 
-Physical checks still required: BLE scan/connect/write/notify and Wi-Fi coexistence, AP/LAN handoff and fallback, Android microphone permission and speaker routing, frequency-bar responsiveness, measured FPS while preview is open (especially with analog capture), mood/color transitions, manual/automatic gaze, text completion/repeat/stop, blackout and bad-pixel priority, boop return, diagnostics timeout, custom artwork persistence, LED chain orientation/power and analog mic calibration. No hardware verification has been performed in this environment.
+Physical checks still required: BLE scan/connect/write/notify and Wi-Fi coexistence, AP/LAN handoff and fallback, Android microphone permission and speaker routing, frequency-bar responsiveness, measured FPS while preview is open (especially with analog capture), mood/color transitions, manual/automatic gaze, text completion/repeat/stop, blackout and bad-pixel priority, boop return, diagnostics timeout, custom artwork persistence, LED chain orientation/power and analog mic calibration. Earlier read-only PC BLE checks confirmed valid status/catalog/usage JSON; the device was unavailable during the latest review. Android v1.6 interaction and physical HUB75 output remain unverified.

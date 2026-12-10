@@ -12,8 +12,15 @@ if not exist "%ANDROID_JAR%" goto :missing
 if not exist "%JAVA_HOME%\bin\javac.exe" goto :missing
 
 rem Keep APK classes separate from host-only Spectrum tests in build\classes.
-if not exist build\apk-classes mkdir build\apk-classes
-if not exist build\dex mkdir build\dex
+rem Remove only generated compiler/D8 outputs, never the signing keystore.
+if exist build\apk-classes rmdir /s /q build\apk-classes
+if exist build\dex rmdir /s /q build\dex
+if exist build\apk-classes goto :failure
+if exist build\dex goto :failure
+mkdir build\apk-classes
+if errorlevel 1 goto :failure
+mkdir build\dex
+if errorlevel 1 goto :failure
 "%TOOLS%\aapt.exe" package -f -M AndroidManifest.xml -S res -I "%ANDROID_JAR%" -F build\unsigned.apk
 if errorlevel 1 goto :failure
 "%JAVA_HOME%\bin\javac.exe" -source 8 -target 8 -cp "%ANDROID_JAR%" -d build\apk-classes src\com\muzzlemotion\mic\MainActivity.java src\com\muzzlemotion\mic\Spectrum.java
@@ -46,11 +53,13 @@ for /f "delims=" %%V in ('powershell -NoProfile -Command "[xml]$m=Get-Content -R
 if not defined APK_VERSION goto :failure
 copy /y build\MuzzleMotionMic.apk "build\MuzzleMotionMic-v%APK_VERSION%.apk" >nul
 if errorlevel 1 goto :failure
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $p=Join-Path (Get-Location) 'build\MuzzleMotionMic-v%APK_VERSION%.apk'; $sha=[Security.Cryptography.SHA256]::Create(); $stream=[IO.File]::OpenRead($p); try { $hash=[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLower(); [IO.File]::WriteAllText($p+'.sha256',$hash+'  '+[IO.Path]::GetFileName($p)+[Environment]::NewLine,[Text.Encoding]::ASCII); Write-Output ('SHA256: '+$hash) } finally { $stream.Dispose(); $sha.Dispose() }"
+if errorlevel 1 goto :failure
 echo.
 echo APK ready: %CD%\build\MuzzleMotionMic-v%APK_VERSION%.apk
 echo Copy it to your Android phone or install with: adb install -r build\MuzzleMotionMic-v%APK_VERSION%.apk
 popd
-pause
+if /i not "%~1"=="--no-pause" pause
 exit /b 0
 
 :missing
@@ -58,5 +67,5 @@ echo Install Android SDK Platform 35, Build Tools 35.0.0 and a JDK.
 :failure
 echo Android APK build failed.
 popd
-pause
+if /i not "%~1"=="--no-pause" pause
 exit /b 1

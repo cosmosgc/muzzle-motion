@@ -53,6 +53,14 @@ assert.match(app,/not total CPU/);
 assert.match(app,/if\(connection==null\|\|usage==null\)\{refreshUsageWifi\(\);return;\}/,
   'missing or cached BLE usage characteristic should fall back to Wi-Fi');
 assert.match(app,/new URL\("http:\/\/"\+ip\+"\/api\/status"\)/);
+assert.match(app,/mainHandler\.postDelayed\(usageTimeout,8000\)/,
+  'an unanswered BLE usage read must release the refresh flow');
+assert.match(app,/if\(request!=usageRequestId\)return;/,
+  'late Wi-Fi responses must not update a stopped or newer request');
+assert.match(app,/if\(gatt!=connection\|\|!usageBlePending\)return;/,
+  'late BLE usage callbacks must not overwrite Wi-Fi fallback');
+assert.match(app,/showUsage\(payload,"Wi-Fi · "\+ip\)/);
+assert.match(app,/showUsage\(payload,"BLE"\)/);
 assert.match(app,/String ip=privateIp\(address\.getText\(\)\.toString\(\)\)/,
   'Wi-Fi usage must use the same private-IP validation as the phone microphone');
 assert.doesNotMatch(firmware,/ble(?:Status|Catalog)->setValue\(\s*payload\.c_str\(\)\s*\)/,
@@ -61,6 +69,18 @@ assert.match(firmware,/advertising->setScanResponse\(true\)/);
 assert.match(firmware,/for\(int i=0;i<9;\+\+i\)overlays\.add\(overlayName\(i\)\)/);
 assert.match(firmware,/if\(boopRequested\) \{\s*\/\/[^\n]*\s*if\(processingBle\)boopSeen=false;\s*triggerBoop\(millis\(\)\)/,
   'explicit boop must not inherit the proximity sensor cooldown');
+const loop=firmware.slice(firmware.indexOf('void loop()'));
+const dispatched=loop.indexOf('bleCurrentCommand=""');
+const refreshed=loop.indexOf('now=millis()',dispatched);
+assert(dispatched>=0&&refreshed>dispatched&&refreshed<loop.indexOf('readSensor(now)'),
+  'refresh the clock after BLE dispatch before checking reaction/frame elapsed times');
+// Why ordering matters: a boop arriving one tick after the captured loop clock
+// looks ~49 days old to unsigned subtraction, even across millis rollover.
+for(const captured of [100,0xffffffff]){
+  const started=(captured+1)>>>0, current=(started+1)>>>0;
+  assert(((captured-started)>>>0)>=1500);
+  assert(((current-started)>>>0)<1500);
+}
 assert.match(app,/getJSONArray\("moods"\)/);
 assert.match(app,/getJSONArray\("mouthStyles"\)/);
 assert.match(app,/addOptions\(overlaysContainer,overlays,3,"overlay"\)/);

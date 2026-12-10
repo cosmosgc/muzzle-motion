@@ -38,6 +38,8 @@ jobs:
         run: node test/simulator.cjs
       - name: Test BLE app and firmware contract
         run: node test/ble.cjs
+      - name: Test BLE diagnostic payload validation
+        run: python test/ble_inspect_test.py
       - name: Test full-screen Studio and generated C++
         run: node test/studio.cjs
       - name: Test face simulation and text font

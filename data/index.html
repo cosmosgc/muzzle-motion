@@ -108,8 +108,8 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <div class="editor">
     <h3>Visor mouth</h3>
     <label>Mouth style <select id="mouthStyle"><option value="0">Connected protogen zigzag</option><option value="1">Visor with two fangs</option><option value="2">Clean angular slit</option><option value="3">Legacy notched jaw</option></select></label>
-    <label>Mouth width <output id="mouthWidthLabel">100%</output><input id="mouthWidth" type="range" min="65" max="120" value="100"></label>
-    <label>Line thickness <output id="mouthThicknessLabel">100%</output><input id="mouthThickness" type="range" min="50" max="150" value="100"></label>
+    <label for="mouthWidth">Mouth width <output id="mouthWidthLabel">100%</output><input id="mouthWidth" type="range" min="65" max="120" value="100"></label>
+    <label for="mouthThickness">Line thickness <output id="mouthThicknessLabel">100%</output><input id="mouthThickness" type="range" min="50" max="150" value="100"></label>
     <p class="hint">A continuous, symmetric visor smile with restrained teeth. Width/thickness apply to the three new procedural styles; uploaded artwork keeps its own geometry. Shape sliders remain in Studio.</p>
   </div>
   <label>Eye / primary color <input id="color" type="color" value="#22d3ee"></label>
@@ -125,14 +125,14 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
     <button data-primary="a3e635" data-accent="14b8a6">Forest</button>
     <button data-primary="a78bfa" data-accent="60a5fa">Twilight</button>
   </div>
-  <label>Brightness <output id="brightLabel">20%</output><input id="brightness" type="range" min="0" max="100" value="20"></label>
-  <label>Motion speed <output id="speedLabel">1.00×</output><input id="speed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label for="brightness">Brightness <output id="brightLabel">20%</output><input id="brightness" type="range" min="0" max="100" value="20"></label>
+  <label for="speed">Motion speed <output id="speedLabel">1.00×</output><input id="speed" type="range" min="25" max="300" step="25" value="100"></label>
   <label>Eyes mood <select id="eyeMood"><option value="follow">Follow face</option><option value="happy">Happy</option><option value="neutral">Neutral</option><option value="angry">Angry</option><option value="sad">Sad</option><option value="sleepy">Sleepy</option><option value="surprised">Surprised</option><option value="wink">Wink</option><option value="heart">Heart</option></select></label>
   <label>Mouth mood <select id="mouthMood"><option value="follow">Follow face</option><option value="happy">Happy</option><option value="neutral">Neutral</option><option value="angry">Angry</option><option value="sad">Sad</option><option value="sleepy">Sleepy</option><option value="surprised">Surprised</option><option value="wink">Wink</option><option value="heart">Heart</option></select></label>
-  <label>Eye animation rate <output id="eyeSpeedLabel">100%</output><input id="eyeSpeed" type="range" min="25" max="300" step="25" value="100"></label>
-  <label>Mouth animation rate <output id="mouthSpeedLabel">100%</output><input id="mouthSpeed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label for="eyeSpeed">Eye animation rate <output id="eyeSpeedLabel">100%</output><input id="eyeSpeed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label for="mouthSpeed">Mouth animation rate <output id="mouthSpeedLabel">100%</output><input id="mouthSpeed" type="range" min="25" max="300" step="25" value="100"></label>
   <p class="hint">Follow face keeps the original combined mood. Choose different moods to mix eye and jaw shapes; the two rates also control independent uploaded Studio loops.</p>
-  <label>Mood transition <output id="transitionLabel">650 ms</output><input id="transitionMs" type="range" min="0" max="2000" step="50" value="650"></label>
+  <label for="transitionMs">Mood transition <output id="transitionLabel">650 ms</output><input id="transitionMs" type="range" min="0" max="2000" step="50" value="650"></label>
   <label>Automatic blink <input type="checkbox" id="blink"></label>
   <label>Autonomous eye movement <input type="checkbox" id="autoLook"></label>
   <p class="hint">Eyes choose fresh points of interest and settle naturally. Mood changes reshape the visor and mouth.</p>
@@ -151,7 +151,7 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <button id="blinkNow">Blink now</button>
   <label>Sensor reactions <input type="checkbox" id="reactions"></label>
   <label>Boop blush <input type="checkbox" id="boopBlush" checked></label>
-  <label>Heart-eye duration <output id="boopDurationMsLabel">1500 ms</output><input id="boopDurationMs" type="range" min="500" max="5000" step="100" value="1500"></label>
+  <label for="boopDurationMs">Heart-eye duration <output id="boopDurationMsLabel">1500 ms</output><input id="boopDurationMs" type="range" min="500" max="5000" step="100" value="1500"></label>
   <button id="boopFace">Boop! ♥</button>
   <p class="hint">Boops briefly replace both eyes with hearts while keeping the procedural or uploaded Studio mouth. A custom bitmap uses a procedural reaction. Reactions must be enabled.</p>
   <label>Blackout <input type="checkbox" id="blackout"></label>
@@ -181,12 +181,12 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
     <h2>Shape and preset</h2>
     <label>Preset slot <select id="expressionSlot"><option value="0">1</option><option value="1">2</option><option value="2">3</option><option value="3">4</option></select></label>
     <label>Preset name <input id="expressionName" type="text" maxlength="16" value="Visor"></label>
-    <label>Eye openness <output id="eyeOpenLabel"></output><input id="eyeOpen" type="range" min="10" max="140" value="90"></label>
-    <label>Eye angle <output id="eyeTiltLabel"></output><input id="eyeTilt" type="range" min="-100" max="100" value="0"></label>
-    <label>Outer eye wing <output id="eyeWingLabel"></output><input id="eyeWing" type="range" min="0" max="100" value="50"></label>
-    <label>Jaw curve <output id="jawCurveLabel"></output><input id="jawCurve" type="range" min="-100" max="100" value="70"></label>
-    <label>Jaw opening <output id="jawOpenLabel"></output><input id="jawOpen" type="range" min="0" max="100" value="0"></label>
-    <label>Jagged edge <output id="jawJagLabel"></output><input id="jawJag" type="range" min="0" max="100" value="65"></label>
+    <label for="eyeOpen">Eye openness <output id="eyeOpenLabel"></output><input id="eyeOpen" type="range" min="10" max="140" value="90"></label>
+    <label for="eyeTilt">Eye angle <output id="eyeTiltLabel"></output><input id="eyeTilt" type="range" min="-100" max="100" value="0"></label>
+    <label for="eyeWing">Outer eye wing <output id="eyeWingLabel"></output><input id="eyeWing" type="range" min="0" max="100" value="50"></label>
+    <label for="jawCurve">Jaw curve <output id="jawCurveLabel"></output><input id="jawCurve" type="range" min="-100" max="100" value="70"></label>
+    <label for="jawOpen">Jaw opening <output id="jawOpenLabel"></output><input id="jawOpen" type="range" min="0" max="100" value="0"></label>
+    <label for="jawJag">Jagged edge <output id="jawJagLabel"></output><input id="jawJag" type="range" min="0" max="100" value="65"></label>
     <p class="hint">Moving a slider previews the pupil-free <strong>sculpt</strong> face on the device. Save this preset to keep its name and shape; Save startup settings on the Face tab remembers the selected face and slot after reboot.</p>
     <div class="buttons"><button id="previewExpression">Preview selected expression</button><button id="saveExpression">Save expression preset</button></div>
   </div>
@@ -210,17 +210,17 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
   <h2>Pixel effects &amp; audio</h2>
   <label>Smooth pixel edges (anti-aliasing) <input type="checkbox" id="antialias"></label>
   <label>Edge mode <select id="aaMode"><option value="0">Off / pixelated</option><option value="1">Soft samples</option><option value="2">Hard threshold</option></select></label>
-  <label>Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
+  <label for="aaThreshold">Edge threshold <output id="aaThresholdLabel">0%</output><input id="aaThreshold" type="range" min="0" max="90" value="0"></label>
   <label>Pixel effect <select id="shader"><option value="0">Off</option><option value="1">Rainbow</option><option value="2">Glitch</option><option value="3">Pulse</option></select></label>
   <label>Procedural overlay <select id="overlay"><option value="none">Off</option><option value="rain">Matrix rain</option><option value="scanline">Scanline sweep</option><option value="sparkles">Sparkles</option><option value="embers">Rising embers</option><option value="blush">Blush cheeks</option><option value="energy">Energy rails</option><option value="electric">Electric arcs</option><option value="circuit">Circuit traces</option></select></label>
-  <label>Overlay speed <output id="overlaySpeedLabel">100%</output><input id="overlaySpeed" type="range" min="25" max="300" step="25" value="100"></label>
-  <label>Overlay opacity <output id="overlayIntensityLabel">100%</output><input id="overlayIntensity" type="range" min="0" max="100" value="100"></label>
+  <label for="overlaySpeed">Overlay speed <output id="overlaySpeedLabel">100%</output><input id="overlaySpeed" type="range" min="25" max="300" step="25" value="100"></label>
+  <label for="overlayIntensity">Overlay opacity <output id="overlayIntensityLabel">100%</output><input id="overlayIntensity" type="range" min="0" max="100" value="100"></label>
   <p class="hint">Overlays use bounded column, row or particle state, not extra image buffers. Text and audio remain above them.</p>
   <label>Audio spectrum <select id="audioMode"><option value="0">Off</option><option value="1">Demo (no mic)</option><option value="2">Analog mic GPIO34</option><option value="4">Phone mic (Android app)</option></select></label>
-  <label>Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
-  <label>Sensitivity <output id="sensitivityLabel">100%</output><input id="sensitivity" type="range" min="25" max="300" value="100"></label>
-  <label>Bass emphasis <output id="bassBoostLabel">100%</output><input id="bassBoost" type="range" min="0" max="200" value="100"></label>
-  <label>Release smoothing <output id="smoothingLabel">72%</output><input id="smoothing" type="range" min="0" max="95" value="72"></label>
+  <label for="demoLevel">Demo sound level <output id="demoLevelLabel">0%</output><input id="demoLevel" type="range" min="0" max="100" value="0"></label>
+  <label for="sensitivity">Sensitivity <output id="sensitivityLabel">100%</output><input id="sensitivity" type="range" min="25" max="300" value="100"></label>
+  <label for="bassBoost">Bass emphasis <output id="bassBoostLabel">100%</output><input id="bassBoost" type="range" min="0" max="200" value="100"></label>
+  <label for="smoothing">Release smoothing <output id="smoothingLabel">72%</output><input id="smoothing" type="range" min="0" max="95" value="72"></label>
   <label>Bar placement <select id="barPlacement"><option value="0">Bottom</option><option value="1">Top</option><option value="2">Top &amp; bottom</option></select></label>
   <p class="hint">Tuning applies to demo, analog and Android phone-mic bands. BLE controls do not stream audio. 100% bass and sensitivity are neutral; 0% smoothing drops immediately, higher values fall more slowly.</p>
   <p class="hint">Analog mode needs a biased, 3.3 V-safe microphone output on GPIO34 (ADC1). Never connect raw microphones or 5 V signals directly.</p>
@@ -230,7 +230,7 @@ textarea{box-sizing:border-box;width:100%;min-height:300px;padding:12px;backgrou
 <section data-panel="text" role="tabpanel" hidden>
   <h2>Scrolling text</h2>
   <label>Message <input id="message" type="text" maxlength="96" value="HELLO!" autocomplete="off"></label>
-  <label>Scroll speed <output id="textSpeedLabel">12 px/s</output><input id="textSpeed" type="range" min="2" max="40" value="12"></label>
+  <label for="textSpeed">Scroll speed <output id="textSpeedLabel">12 px/s</output><input id="textSpeed" type="range" min="2" max="40" value="12"></label>
   <label>Repeat text <input id="textRepeat" type="checkbox"></label>
   <div class="buttons"><button id="textStart">Show text</button><button id="textStop">Return to face</button></div>
   <p class="hint">Scrolls once, then returns to your mood unless Repeat is enabled. Uses the selected colors. Up to 96 ASCII characters; lowercase appears uppercase, unsupported symbols appear as ?.</p>
