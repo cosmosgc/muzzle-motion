@@ -8,13 +8,14 @@ namespace facefx {
 class PreparedColumn {
   struct Eye {
     bool active;
-    float dx, top, thickness, width2, height2, centerY, hx;
+    float wedgeLimit, ovalBase, top, thickness, height2, centerY, hx;
+    float minY, maxY;
     Color ink;
   };
   struct Sample {
     Eye eyes[2];
     bool mouthActive, legacyFang, cheekActive;
-    float ax, corner, edge, gap, cheekY;
+    float ax, corner, edge, gap, cheekY, mouthMinY, mouthMaxY;
     Color mouthInk;
   } samples[3];
   int sampleCount = 1, height = 16, style = 0;
@@ -27,13 +28,13 @@ class PreparedColumn {
     float yy = y - eyeHead;
     for (int i=0;i<2;++i) {
       const Eye& e=s.eyes[i];
-      if(!e.active)continue;
+      if(!e.active||yy<e.minY||yy>e.maxY)continue;
       bool ordinary=false, heart=false;
       if(hearts!=1) {
-        float wedge=fminf(1-fabsf(e.dx)/5.45f,
+        float wedge=fminf(e.wedgeLimit,
           fminf((yy-e.top)/1.5f,(e.top+e.thickness-yy)/1.5f));
         float ovalY=yy-e.centerY;
-        float oval=1-e.dx*e.dx/e.width2-ovalY*ovalY/e.height2;
+        float oval=e.ovalBase-ovalY*ovalY/e.height2;
         ordinary=mix(wedge,oval,roundness)>0;
       }
       if(hearts!=0) {
@@ -49,7 +50,7 @@ class PreparedColumn {
     }
     if(eyesOnly)return result;
     float my=y-mouthHead;
-    if(s.mouthActive) {
+    if(s.mouthActive&&my>=s.mouthMinY&&my<=s.mouthMaxY) {
       bool lip, lower, fang;
       if(style!=3) {
         lip=fabsf(my-s.edge)<lipThickness;
@@ -84,22 +85,33 @@ public:
       Sample& s=samples[sx];
       for(int i=0;i<2;++i) {
         Eye& e=s.eyes[i];
-        e.dx=px-(i?24.2f:7.8f)-eyes.gazeX*0.65f;
-        e.active=fabsf(e.dx)<=5.5f;
+        float dx=px-(i?24.2f:7.8f)-eyes.gazeX*0.65f;
+        e.active=fabsf(dx)<=5.5f;
         if(!e.active)continue;
-        float outward=i?e.dx:-e.dx;
+        float outward=i?dx:-dx;
         float open=eyes.pose[Openness]*(1-shut)*(i?1-eyes.pose[RightWink]:1);
         e.top=3.5f+fmaxf(0,-outward)*0.24f-
           fmaxf(0,outward)*(0.05f+0.16f*eyes.wingStyle+0.06f*eyes.pose[Smile])+
-          eyes.pose[Tilt]*(-outward)*0.18f+eyes.gazeX*e.dx*0.16f+eyeY;
+          eyes.pose[Tilt]*(-outward)*0.18f+eyes.gazeX*dx*0.16f+eyeY;
         float taper=clamp((5.8f-outward)/9.5f,0.17f,1);
         e.thickness=0.22f+2.6f*open*taper;
         float ovalWidth=3.25f-0.7f*clamp(open-0.85f);
         float ovalHeight=0.10f+2.0f*open;
-        e.width2=ovalWidth*ovalWidth;e.height2=ovalHeight*ovalHeight;
+        e.wedgeLimit=1-fabsf(dx)/5.45f;
+        e.ovalBase=1-dx*dx/(ovalWidth*ovalWidth);
+        e.height2=ovalHeight*ovalHeight;
         e.centerY=5.2f-0.20f*eyes.pose[Smile]+
           eyes.pose[Tilt]*(-outward)*0.13f+eyeY;
-        e.hx=e.dx/2.65f;
+        e.hx=dx/2.65f;
+        // The mixed ordinary silhouette cannot be positive outside the union
+        // of the wedge and oval. The heart polynomial is negative only within
+        // |hy|<2. Pad bounds to avoid rejecting a floating-point edge sample.
+        e.minY=fminf(e.top,e.centerY-ovalHeight)-0.001f;
+        e.maxY=fmaxf(e.top+e.thickness,e.centerY+ovalHeight)+0.001f;
+        if(hearts!=0) {
+          e.minY=fminf(e.minY,5.35f+eyeY-5.001f);
+          e.maxY=fmaxf(e.maxY,5.35f+eyeY+5.001f);
+        }
         e.ink=multicolor?mix(accent,primary,clamp((outward+4.8f)/10.0f)):primary;
       }
       if(style!=3) {
@@ -110,6 +122,8 @@ public:
         s.edge=12.1f-mouth.pose[Smile]*s.corner*1.5f+
           (style==2?0:tooth*mouth.jagStyle*0.55f);
         s.gap=mouth.pose[MouthOpen]*1.9f*(1-s.corner*0.65f);
+        s.mouthMinY=s.edge-lipThickness-0.001f;
+        s.mouthMaxY=s.edge+fmaxf(s.gap+lipThickness,style==1?1.8f:0)+0.001f;
       } else {
         float mx=px-16,span=11.3f-mouth.pose[MouthOpen]*1.7f;
         s.ax=fabsf(mx);s.mouthActive=s.ax<span;s.corner=s.ax/span;
@@ -120,6 +134,8 @@ public:
         s.edge=jaw+notch;
         s.gap=mouth.pose[MouthOpen]*(1.4f+1.4f*(1-s.corner));
         s.legacyFang=step%3==1&&mouth.jagStyle>0.15f&&mouth.pose[MouthOpen]<0.65f;
+        s.mouthMinY=s.edge-0.681f;
+        s.mouthMaxY=s.edge+fmaxf(s.gap+0.55f,1.62f)+0.001f;
       }
       s.mouthInk=multicolor?mix(primary,accent,clamp((px-4.0f)/24.0f)):primary;
       s.cheekActive=px<3.5f||px>28.5f;

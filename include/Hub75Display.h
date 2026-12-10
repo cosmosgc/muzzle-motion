@@ -36,15 +36,29 @@ public:
       matrix.setBrightness8(brightness);
       lastBrightness=brightness;
     }
-    for (int y = 0; y < 32; ++y) for (int x = 0; x < 128; ++x) {
-      // The DMA chain is fixed at two panels so runtime panel-count changes
-      // do not require reinitializing I2S. For one physical panel repeat its
-      // data in both shift-register slots; a single attached module sees
-      // whichever slot reaches it last.
-      int physicalX = panels == 1 ? x % 64 : x;
-      int logicalX = mirrorX ? width() - 1 - physicalX : physicalX;
-      CRGB c = pixels[y * width() + logicalX];
-      matrix.drawPixelRGB888(x, y, c.r, c.g, c.b);
+    const int w=width(), step=mirrorX?-1:1;
+    for (int y = 0; y < 32; ++y) {
+      const CRGB* row=pixels+y*w;
+      // Repeat a single panel into both slots of the fixed two-panel DMA chain.
+      // Batch equal RGB888 pixels (especially black background) so the driver
+      // computes color/bit-plane masks once per run rather than once per pixel.
+      for(int tile=0;tile<128;tile+=w) {
+        const CRGB* source=row+(mirrorX?w-1:0);
+        int x=0;
+        while(x<w) {
+          CRGB c=*source;
+          int length=1;
+          while(x+length<w) {
+            const CRGB& next=source[step*length];
+            if(next.r!=c.r||next.g!=c.g||next.b!=c.b)break;
+            ++length;
+          }
+          if(length==1)matrix.drawPixelRGB888(tile+x,y,c.r,c.g,c.b);
+          else matrix.drawFastHLine(tile+x,y,length,c.r,c.g,c.b);
+          x+=length;
+          if(x<w)source+=step*length;
+        }
+      }
     }
   }
 };

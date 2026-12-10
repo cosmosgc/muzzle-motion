@@ -89,19 +89,21 @@ The same dashboard/API and tools run in this profile; dimensions are 64×32 or 1
 
 ### Performance baseline and hardware check
 
-PlatformIO release builds with the prepared-column renderer, BLE catalog/usage and no A2DP: WS2812B (`esp32dev`) **68,076 B static RAM / 1,204,029 B flash**; HUB75 (`esp32dev-hub75`) **112,004 B / 1,199,157 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
+PlatformIO release builds with the bounded prepared-column renderer, HUB75 run batching, BLE catalog/usage and no A2DP: WS2812B (`esp32dev`) **68,076 B static RAM / 1,204,253 B flash**; HUB75 (`esp32dev-hub75`) **112,004 B / 1,199,561 B**. These numbers exclude runtime heap, Wi‑Fi/BLE and HUB75 DMA allocation; they do **not** establish frame-rate headroom. The renderer reuses its existing scene/transition buffers, prepares polygon bounds once per frame, stores rain in 128 fixed column entries and uses 12 small particles for sparkles/embers. There is no added full-frame effect buffer or per-frame allocation.
 
-The prepared-column renderer computes x-dependent eye/mouth geometry once per column's AA samples, then reuses it across rows. Its 424-byte scratch object preserves all nine soft-AA samples, independent layers and heart-eye boops. Disabled shaders and completed scene transitions bypass their passes. WS2812 output sends 256 pixels for one panel (about 7.68 ms wire time rather than 15.36 ms); startup and a two-to-one panel switch still clear the unused tail. HUB75 brightness/OE buffers update only when brightness changes; its two-panel DMA chain remains fixed.
+The prepared-column renderer computes x-dependent eye/mouth geometry once per column's AA samples, then reuses it across rows. Conservative vertical bounds now skip off-shape samples, and the x-dependent wedge/oval terms are cached too. Its 496-byte scratch object (72 bytes more than the first prepared-column implementation) preserves all nine soft-AA samples, independent layers and heart-eye boops. Disabled shaders and completed scene transitions bypass their passes. WS2812 output sends 256 pixels for one panel (about 7.68 ms wire time rather than 15.36 ms); startup and a two-to-one panel switch still clear the unused tail. HUB75 brightness/OE buffers update only when brightness changes; its two-panel DMA chain remains fixed.
+
+HUB75 batches adjacent identical RGB888 pixels into the driver's horizontal-line routine, retaining singleton writes for gradients. No color quantization or previous-frame cache is used. The default happy-face fixture at 128×32 needs **662 driver calls instead of 4,096** (84% fewer); a solid two-panel frame needs 32 calls. The underlying DMA pixels are still all written. Driver-output tests verify exact colors, coverage, mirroring and duplicated single-panel slots; actual transfer-time savings depend on the frame.
 
 `test/render_performance.cpp` compares prepared pixels against the original sampler over animated and settled moods, all mouth styles, blink/heart transitions, layouts and AA modes. Example host benchmark (MSVC `/O2`, 40 frames, happy face, soft AA):
 
-| Logical pixels | Previous host ms/frame | Updated host ms/frame |
+| Logical pixels | Original unprepared host ms/frame | Updated host ms/frame |
 | --- | ---: | ---: |
-| 16×16 | 0.273 | 0.056 |
-| 64×32 | 2.147 | 0.466 |
-| 128×32 | 4.264 | 1.046 |
+| 16×16 | 0.284 | 0.037 |
+| 64×32 | 2.310 | 0.314 |
+| 128×32 | 5.031 | 0.577 |
 
-This is a roughly 4–5× **host sampling** improvement. It excludes overlays/display I/O and is **not an ESP32 FPS prediction**.
+This is a roughly 7–9× **host sampling** improvement versus the original unprepared renderer, not versus the first prepared-column pass. It excludes overlays/display I/O and is **not an ESP32 FPS prediction**. The benchmark starts with fresh simulation state so extra correctness cases cannot change its timed workload.
 
 On a **physical** device, run each profile at both panel counts (especially HUB75 128×32). After warm-up, record `/api/status` `fps`, `renderMs`, `freeHeap`, `minFreeHeap` with the default face, a Studio face, each overlay enabled and disabled, and with audio/Bluetooth enabled as applicable. For example:
 

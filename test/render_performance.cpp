@@ -78,6 +78,21 @@ int main() {
       compare(eyes,mouth,64,32,2,false,false);
     }
   }
+  // Sculpt extremes and fractional heart/roundness mixes exercise the
+  // conservative vertical bounds, including wide/open/thick mouths.
+  for(int i=0;i<32;++i) {
+    float pose[ParameterCount]={i%2?1.4f:0.1f,i%4<2?-1.0f:1.0f,
+      i%8<4?-1.0f:1.0f,i%2?1.0f:0.0f,0,(i%5)/4.0f,1,(i%7)/6.0f};
+    eyes.update(0.1f,Neutral,1,false,false,i%2?1:-1,i%2?-1:1,0,pose);
+    mouth.update(0.1f,Neutral,1,false,false,0,0,0,pose);
+    eyes.setHeartEyes(i%3==0);
+    mouth.setMouthStyle(i%4,i%2?1.2f:0.65f,i%2?1.5f:0.5f);
+    compare(eyes,mouth,128,32,0,true,true);
+    compare(eyes,mouth,16,16,i%3,false,false);
+  }
+  // Benchmark a fresh, fixed pose so adding correctness cases above does not
+  // change the measured workload (e.g. residual heart blends or sculpt styles).
+  eyes=Simulation();mouth=Simulation();
   eyes.setHeartEyes(false);
   mouth.setMouthStyle(0);
   for(int i=0;i<120;++i) {
