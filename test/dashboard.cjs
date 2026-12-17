@@ -10,6 +10,19 @@ for(const [,attributes,body] of html.matchAll(/<label([^>]*)>([\s\S]*?)<\/label>
   const slider=body.match(/<input id="([^"]+)" type="range"/);
   if(slider)assert(attributes.includes(`for="${slider[1]}"`),`accessible slider label: ${slider[1]}`);
 }
+assert.match(html, /<aside class="live-panel"[\s\S]*?id="preview"[\s\S]*?<\/aside>/,
+  'live face stays outside the tab panels');
+assert.match(html, /\.live-panel\{grid-column:2;grid-row:1;position:sticky;top:12px/,
+  'desktop preview remains visible while scrolling');
+assert.match(html, /grid-template-columns:minmax\(0,1fr\) 208px/,
+  'desktop preview uses a narrow side column');
+assert.match(html, /\.controller-content\{grid-column:1;grid-row:1/);
+assert.match(html, /\.live-panel\{grid-column:2;grid-row:1/,
+  'the live face occupies the narrow right column, not the main content column');
+assert.match(html, /<section data-panel="face" role="tabpanel">[\s\S]*?id="repairPanel"[\s\S]*?<\/section>/,
+  'repair controls live in the Face tab, not above every tab');
+assert.match(html, /@media\(max-width:900px\)\{[\s\S]*?\.live-panel\{top:0;z-index:3/,
+  'small screens keep a compact sticky preview');
 const studioModel=require('../studio/model.js');
 const elements = new Map(), all = [], calls = [], timers = [];
 function element(attributes = '') {
